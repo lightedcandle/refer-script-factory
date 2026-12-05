@@ -113,6 +113,19 @@ const themed = (() => {
   }
 })();
 
+// The Mac's answers - displays and the board window - resolved as a sibling
+// like the libraries around it, and only off Windows: the Windows server never
+// loads it. Missing, the two display endpoints answer with no monitors and a
+// 501, and nothing else on the board changes.
+const PLATFORMLIB = (() => {
+  if (process.platform === "win32") return null;
+  try {
+    return require(path.join(__dirname, "../machines/platform.cjs"));
+  } catch {
+    return null;
+  }
+})();
+
 // The one definition of "alive" - session-life.cjs - resolved as a sibling for
 // the same reason the kind vocabulary is above. Without it /activity cannot say
 // how many contracts have a live agent, and says so rather than guessing.
@@ -144,6 +157,7 @@ const LIFELIB = (() => {
 //
 // /pulse is the one exception: the pulse belt is universal state, one file,
 // whichever repo is being looked at.
+// REFER_ECOSYSTEM_MAP first - the Mac's launchd plist sets it - then E:/.
 const ECOSYSTEM_MAP = [process.env.REFER_ECOSYSTEM_MAP, "E:/e2e-bridge/governance/ecosystem-map.json"].filter(Boolean).find((p) => fs.existsSync(p)) || null;
 const DEFAULT_REPO = "refer-script-factory";
 const REPOS = (() => {
@@ -340,14 +354,30 @@ const server = http
     // asked-for screen, and stays to keep it there. Loopback only: a page shown
     // on another machine may look, never move. No belt record is written - a
     // window is not a judgement, and the belt is for judgements.
+    //
+    // ON macOS (PLAN-MAC-HOST-001) there is no kiosk.ps1. The monitors come
+    // from system_profiler through machines/platform.cjs, in the same
+    // {index, x, y, width, height, primary} shape so the page draws them the
+    // same way; and a move opens the board as a Chrome app window (the default
+    // browser when Chrome is not installed). macOS gives no outside process a
+    // way to put a window on a numbered screen, so the window opens where the
+    // browser last put one - the button still means "give me the board here".
     if (P === "/display/monitors" && req.method === "GET") {
-      const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(__dirname, "kiosk.ps1"), "-List"], { encoding: "utf8", timeout: 15000, windowsHide: true });
       let monitors = [];
-      try {
-        monitors = JSON.parse((r.stdout || "").trim() || "[]");
-        if (!Array.isArray(monitors)) monitors = [monitors];
-      } catch {
-        monitors = [];
+      if (process.platform === "win32") {
+        const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(__dirname, "kiosk.ps1"), "-List"], { encoding: "utf8", timeout: 15000, windowsHide: true });
+        try {
+          monitors = JSON.parse((r.stdout || "").trim() || "[]");
+          if (!Array.isArray(monitors)) monitors = [monitors];
+        } catch {
+          monitors = [];
+        }
+      } else if (PLATFORMLIB && process.platform === "darwin") {
+        try {
+          monitors = PLATFORMLIB.listDisplays();
+        } catch {
+          monitors = [];
+        }
       }
       res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-living-factory": "board", "x-board-version": OWN_VERSION });
       res.end(JSON.stringify({ monitors }));
@@ -387,6 +417,24 @@ const server = http
         // 2026-09-16: three launches, zero log lines, exit 0 each time. Given a
         // hidden console by WScript.Shell.Run it runs normally. Same launcher
         // the Windows task and the desktop icon already use.
+        if (process.platform !== "win32") {
+          if (!PLATFORMLIB || process.platform !== "darwin") {
+            res.writeHead(501, { "content-type": "application/json", "cache-control": "no-store" });
+            res.end(JSON.stringify({ error: `this host (${process.platform}) has no way to open the board window` }));
+            return;
+          }
+          try {
+            const addr = server.address();
+            PLATFORMLIB.openBoard(`http://127.0.0.1:${(addr && addr.port) || WANTED}`);
+          } catch (err) {
+            res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+            res.end(JSON.stringify({ error: `could not open the board window: ${err.message}` }));
+            return;
+          }
+          res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store", "x-living-factory": "board", "x-board-version": OWN_VERSION });
+          res.end(JSON.stringify({ moving: n }));
+          return;
+        }
         try {
           const sys32 = path.join(process.env.SystemRoot || "C:\\Windows", "System32");
           const child = spawn(

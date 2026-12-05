@@ -256,7 +256,34 @@ const add = (id, name, met, detail, why) => conditions.push({ id, name, met: met
   // before the task was re-registered, which is a false alarm inside the one
   // condition that exists to catch a real one.
   const { execSync } = require("child_process");
-  for (const name of ["LivingFactory-Schedule", "LivingFactory-Clock"]) {
+  // ON macOS (PLAN-MAC-HOST-001) the task is the launchd agent
+  // com.refer.factory.schedule, and the same two facts are asked of it: is it
+  // registered (loaded), and is it healthy - its last exit is "never", 0, or 1
+  // (1 is a station's fault, reported on the board, not the heartbeat's). A Mac
+  // also has a fact Windows answered in a comment: a box allowed to sleep does
+  // not tick. So `pmset -g` must say `sleep 0`; anything else is reported as
+  // the scheduler not being able to keep the schedule, by name.
+  let darwinNote = null;
+  if (process.platform === "darwin") {
+    taskName = "com.refer.factory.schedule";
+    try {
+      const P = require("./platform.cjs");
+      const job = P.launchdJob(P.LAUNCHD.schedule);
+      let sleep = null;
+      try {
+        sleep = P.systemSleepMinutes();
+      } catch {
+        sleep = null;
+      }
+      const v = P.scheduleAgentVerdict(job, sleep);
+      scheduler = v.scheduler;
+      schedulerState = v.state;
+      darwinNote = v.note;
+    } catch (err) {
+      schedulerState = `unreadable (${String(err.message || err).split("\n")[0]})`;
+    }
+  }
+  for (const name of process.platform === "darwin" ? [] : ["LivingFactory-Schedule", "LivingFactory-Clock"]) {
     try {
       // schtasks rather than the PowerShell cmdlet: no module load, and it is
       // present on every Windows since XP.
@@ -300,7 +327,15 @@ const add = (id, name, met, detail, why) => conditions.push({ id, name, met: met
     "wound-from-outside",
     "Something other than a person keeps the schedule",
     !!scheduler && ticking,
-    !scheduler
+    process.platform === "darwin"
+      ? !scheduler
+        ? schedulerState === "absent"
+          ? `${taskName} is not loaded on this Mac. The schedule is kept only when somebody runs it. Install it: engine/install-schedule.sh`
+          : `${taskName} is ${schedulerState}.`
+        : !ticking
+          ? `${taskName} is ${scheduler} (${darwinNote}), but the newest trigger run is ${tickAgeMin === null ? "unknown" : tickAgeMin + " minutes"} old - the agent is loaded and not delivering.`
+          : `${taskName} is ${scheduler} (${darwinNote}); newest trigger run ${tickAgeMin} minutes ago.`
+      : !scheduler
       ? schedulerState === "absent"
         ? "Neither LivingFactory-Schedule nor LivingFactory-Clock exists on this host. The schedule is kept only when somebody runs it. Install it: SovereignNode/scripts/install-factory-schedule.ps1"
         : `${taskName} exists but is ${schedulerState}. It does not need creating, it needs switching back on.`
