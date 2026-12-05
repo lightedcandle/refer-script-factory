@@ -632,6 +632,12 @@ function windowedNow() {
 }
 
 function stillAlive(pid) {
+  // OFF WINDOWS a dispatched agent that died at once is a ZOMBIE: this process
+  // waits in Atomics.wait, so its event loop never reaps the child, and
+  // kill(pid, 0) succeeds on a zombie. ps names the state (Z) and is asked
+  // too; see processAlive in platform.cjs. Windows has no zombies and keeps
+  // exactly the check it always had.
+  if (process.platform !== "win32") return require("./platform.cjs").processAlive(pid);
   try {
     // Signal 0 tests for existence without touching the process.
     process.kill(pid, 0);
@@ -815,6 +821,20 @@ if (SELF_TEST) {
   if (process.platform !== "win32") {
     check("off Windows the window probe reports not-measured, never an empty desktop", windowedNow() === null, windowedNow());
     check("off Windows claude is a file on disk or reported missing, never a bare name", CLAUDE_EXE === null || fs.statSync(CLAUDE_EXE).isFile(), CLAUDE_EXE);
+
+    // The survival check, against a child that exits at once while this
+    // process is blocked exactly as the dispatch wait blocks it: the child is
+    // never reaped, sits as a zombie, and must still read as dead.
+    const quick = require("./platform.cjs").startDetached({
+      exe: "/usr/bin/false", argv: [], cwd: dir,
+      logPath: path.join(dir, "q.log"), errPath: path.join(dir, "q.err"), pidPath: path.join(dir, "q.pid"),
+    });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    let signalSaysAlive = false;
+    try { process.kill(quick.pid, 0); signalSaysAlive = true; } catch { /* reaped already: the zombie case was not reached */ }
+    check("a dispatched child that exited at once is not counted as RUNNING", quick.pid > 0 && stillAlive(quick.pid) === false, `pid ${quick.pid} stillAlive=${stillAlive(quick.pid)}`);
+    if (signalSaysAlive) check("even though signal 0 alone still calls the unreaped zombie alive", true, "");
+    else { skipped++; console.log("  SKIP  the child was reaped before the check, so the zombie itself was not observed"); }
   }
 
   fs.rmSync(dir, { recursive: true, force: true });

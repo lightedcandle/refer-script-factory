@@ -39,6 +39,15 @@ const os = require("os");
 const path = require("path");
 const { execFileSync, spawn } = require("child_process");
 
+// POSIX PATHS, ALWAYS, FOR THE MAC'S ANSWERS. Every path this file builds names
+// a place on a Mac, and the self-test drives those branches on the Windows
+// rollback box too - where path.join would write "\\usr\\bin\\claude" and the
+// gate would go red on the one machine that has to stay green. Only the live
+// self-test, which touches this host's real temp directory, uses the native
+// module. Proven by the self-test itself: it re-runs every fixture with `path`
+// swapped for path.win32.
+const pp = path.posix;
+
 // The one place a probe is run. Returns stdout, or throws - callers decide what
 // an unreadable probe means, and none of them is allowed to read it as "empty".
 const runProbe = (cmd, args, opts = {}) =>
@@ -168,13 +177,13 @@ function scriptPathOf(command, { platform = process.platform, exists = isFile } 
 // the per-user bins the claude installers use (~/.local/bin, ~/.claude/local).
 function findExecutable(name, { platform = process.platform, env = process.env, home = os.homedir(), exists = isFile, extraDirs } = {}) {
   if (platform === "win32") return null; // Windows has its own resolution at every call site
-  const extra = extraDirs || ["/opt/homebrew/bin", "/usr/local/bin", path.join(home, ".local/bin"), path.join(home, ".claude/local")];
+  const extra = extraDirs || ["/opt/homebrew/bin", "/usr/local/bin", pp.join(home, ".local/bin"), pp.join(home, ".claude/local")];
   const dirs = [...String(env.PATH || "").split(":").filter(Boolean), ...extra];
   const seen = new Set();
   for (const d of dirs) {
     if (seen.has(d)) continue;
     seen.add(d);
-    const p = path.join(d, name);
+    const p = pp.join(d, name);
     if (exists(p)) return p;
   }
   return null;
@@ -258,6 +267,40 @@ function listeningPids(port, { run = runProbe } = {}) {
     if (err && err.status === 1) return [];
     throw err;
   }
+}
+
+// ---- is a process really there? -----------------------------------------------------
+//
+// kill(pid, 0) succeeds on a ZOMBIE: a child that has exited but not been
+// reaped by its parent. A Node parent reaps in its event loop, and a parent
+// that waits with Atomics.wait has no event loop running - so a dispatched
+// agent that died in its first second was reported RUNNING after twenty
+// (review of PLAN-MAC-HOST-001: /usr/bin/false read as alive, ps state Z).
+// `ps -o stat= -p <pid>` names the state; a leading Z is dead, whatever the
+// signal says. No line at all is no process. Unreadable is null, and the
+// caller keeps its own answer.
+function parsePsStat(text) {
+  const t = String(text || "").trim();
+  if (!t) return { exists: false, zombie: false };
+  return { exists: true, zombie: /^Z/.test(t) };
+}
+function processState(pid, { run = runProbe } = {}) {
+  try {
+    return parsePsStat(run("/bin/ps", ["-o", "stat=", "-p", String(Number(pid))]));
+  } catch (err) {
+    // ps exits 1 when the pid names no process.
+    if (err && err.status === 1) return { exists: false, zombie: false };
+    return null;
+  }
+}
+function processAlive(pid, { run = runProbe, kill = process.kill } = {}) {
+  try {
+    kill(pid, 0);
+  } catch {
+    return false;
+  }
+  const st = processState(pid, { run });
+  return st === null ? true : st.exists && !st.zombie;
 }
 
 // ---- launchd ---------------------------------------------------------------------
@@ -357,7 +400,7 @@ function systemSleepMinutes({ run = runProbe } = {}) {
 // Windows kiosk window - and the default browser when it is not. Neither can be
 // aimed at a numbered screen from out here; macOS reopens a window where that
 // app last put it, which is the behaviour a person rearranging a desk expects.
-const CHROME_APPS = (home) => ["/Applications/Google Chrome.app", path.join(home, "Applications/Google Chrome.app")];
+const CHROME_APPS = (home) => ["/Applications/Google Chrome.app", pp.join(home, "Applications/Google Chrome.app")];
 function chromeInstalled({ home = os.homedir(), exists = (p) => fs.existsSync(p) } = {}) {
   return CHROME_APPS(home).some(exists);
 }
@@ -445,6 +488,9 @@ module.exports = {
   boardOpenCommand,
   openBoard,
   startDetached,
+  parsePsStat,
+  processState,
+  processAlive,
 };
 
 // ---------------------------------------------------------------------------
@@ -620,6 +666,15 @@ if (require.main === module) {
     check("sleep 0 is never", parsePmsetSleep(PMSET.replace("sleep                1 (sleep prevented by powerd)", "sleep                0")), 0);
     check("no sleep line is unknown, not never", parsePmsetSleep("nothing here"), null);
 
+    // zombies
+    check("a running process is alive", parsePsStat("S+\n"), { exists: true, zombie: false });
+    check("a zombie is not", parsePsStat("Z\n"), { exists: true, zombie: true });
+    check("no ps line is no process", parsePsStat(""), { exists: false, zombie: false });
+    check("a signal that succeeds on a zombie is overruled by ps", processAlive(77, { kill: () => true, run: fakeRun({ "/bin/ps -o stat= -p 77": "Z+\n" }) }), false);
+    check("a live process stays alive", processAlive(78, { kill: () => true, run: fakeRun({ "/bin/ps -o stat= -p 78": "Ss\n" }) }), true);
+    check("a failed signal is dead without asking ps", processAlive(79, { kill: () => { throw new Error("ESRCH"); }, run: fakeRun({}) }), false);
+    check("an unreadable ps keeps the signal's answer", processAlive(80, { kill: () => true, run: fakeRun({ "/bin/ps -o stat= -p 80": Object.assign(new Error("EACCES"), { status: null }) }) }), true);
+
     // the board window
     check("Chrome installed opens an app window", boardOpenCommand("http://127.0.0.1:47390", { chrome: true }), {
       cmd: "/usr/bin/open",
@@ -654,7 +709,11 @@ if (require.main === module) {
     }
 
     // ...and once for real, where a real detached child cannot open a window.
-    if (process.platform === "win32") {
+    if (process.env.REFER_PLATFORM_AS_WIN32_PATH) {
+      // The path.win32 re-run proves the fixtures; the live start belongs to
+      // the native run, and with Windows paths it would scatter files here.
+      console.log("  SKIP  the live detached start - this is the path.win32 fixture re-run");
+    } else if (process.platform === "win32") {
       skipped++;
       console.log("  SKIP  the live detached start - it is the darwin dispatch path, and a detached child on Windows gets a console");
     } else {
@@ -677,13 +736,37 @@ if (require.main === module) {
           return false;
         }
       };
-      while (r.pid && alive(r.pid) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      while (r.pid && alive(r.pid) && processAlive(r.pid) && Date.now() < deadline) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
       check("a real detached node started and wrote its pid file", fs.existsSync(p("x.pid")) && Number(fs.readFileSync(p("x.pid"), "utf8").trim()) === r.pid, true);
       check("an argument with spaces arrived as one argument", fs.readFileSync(p("out.log"), "utf8").trim(), "one argument with spaces");
       check("stderr went to its own file", fs.readFileSync(p("err.log"), "utf8").trim(), "to stderr");
+      // A child that exits at once must read as dead even while this process
+      // is blocked in Atomics.wait and cannot reap it.
+      const quick = startDetached({ exe: "/usr/bin/false", argv: [], cwd: dir, logPath: p("q.log"), errPath: p("q.err"), pidPath: p("q.pid") });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+      check("a child that exited at once is dead, not a zombie read as alive", processAlive(quick.pid), false);
       const missing = startDetached({ exe: p("no-such-program"), argv: [], cwd: dir, logPath: p("o2"), errPath: p("e2"), pidPath: p("y.pid") });
       check("a missing program is a failure with a reason and does not throw", [missing.pid, !!missing.error, fs.existsSync(p("y.pid"))], [null, true, false]);
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    // THE SAME FIXTURES WITH WINDOWS PATH SEMANTICS. The rollback box runs this
+    // self-test in its gate, so every fixture above is run again in a child in
+    // which require("path") IS path.win32 - the module the Windows box would
+    // hand this file. Skipped inside that child, which is the run being proven.
+    if (!process.env.REFER_PLATFORM_AS_WIN32_PATH) {
+      const wrapper =
+        "const M=require('module');const o=M._load;" +
+        "M._load=function(r,...a){return (r==='path'||r==='node:path')?o.call(this,'path',...a).win32:o.call(this,r,...a)};" +
+        `process.argv=[process.argv[0],${JSON.stringify(__filename)},'--self-test'];M._load(${JSON.stringify(__filename)},null,true);`;
+      const { spawnSync } = require("child_process");
+      const w = spawnSync(process.execPath, ["-e", wrapper], { encoding: "utf8", timeout: 60000, env: { ...process.env, REFER_PLATFORM_AS_WIN32_PATH: "1" }, windowsHide: true });
+      const said = String(w.stdout || "");
+      const won = w.status === 0 && /platform self-test: all passed/.test(said) && /ok +path is path\.win32 in this run/.test(said);
+      if (!won) console.log(`      path.win32 re-run said: ${said.split("\n").filter((l) => /FAIL/.test(l)).join(" | ") || `exit ${w.status} ${String(w.stderr || "").slice(0, 400)}`}`);
+      check("every fixture passes again with path as path.win32, as on the Windows box", won, true);
+    } else {
+      console.log(`  ${path.sep === "\\" && path.join("a", "b") === "a\\b" ? "ok  " : "FAIL"} path is path.win32 in this run`);
     }
 
     const tail = skipped ? ` (${skipped} NOT DRIVEN - see SKIP above)` : "";
