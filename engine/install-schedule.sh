@@ -13,6 +13,26 @@
 #   engine/install-schedule.sh --ecosystem-map <file>    (default: ~/dev/_mac/ecosystem-map.json)
 #   engine/install-schedule.sh --keepalive-subject <repo>  the repo with keep-alive.cjs
 #                                                    (default: ~/dev/Telechurch-e2e-v2)
+#   engine/install-schedule.sh --confirm-windows-disabled  the operator's word that the
+#                                                    Windows box's heartbeat is off
+#   engine/install-schedule.sh --windows-host <ssh-host>   where to check it (default: msi)
+#
+# ONE ACTIVE HOST AT A TIME. com.refer.factory.schedule and
+# com.refer.factory.keepalive are the Windows box's LivingFactory-Schedule and
+# LivingFactory-KeepAlive. Both running would tick every station twice, on two
+# machines, against the same repos. Without --confirm-windows-disabled those
+# two are rendered and linted but NOT loaded, and the installer exits non-zero
+# saying so. The board, the night report and the resume writer load either way.
+# With the flag, each Windows twin is asked over ssh; the agent is loaded only
+# if its twin is Disabled or does not exist. If ssh can't reach the box, it
+# warns and continues, because the flag is the operator's word.
+#
+# WHICH FACTORY. With no --root, the factory is the checkout this script sits
+# in, and that checkout must be the main checkout on branch main: a launchd
+# agent outlives the session that installed it, and an agent pointed into a
+# linked worktree or a feature branch keeps running that code after the
+# worktree is gone or the branch has moved on. --root <path> is the explicit
+# override.
 #
 # PLAN-MAC-HOST-001, 2026-12-05. Three launchd agents from the templates in
 # engine/launchd/, each a twin of something the Windows box already runs:
@@ -58,17 +78,22 @@ KEEPALIVE_SUBJECT="$HOME/dev/Telechurch-e2e-v2"
 STATE_DIR="$HOME/dev/_mac/state"
 DRY=0
 UNINSTALL=0
+ROOT_EXPLICIT=0
+CONFIRM_WINDOWS_DISABLED=0
+WINDOWS_HOST=msi
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --root) FACTORY="$(cd "${2:?--root needs a path}" && pwd)"; shift 2 ;;
+    --root) FACTORY="$(cd "${2:?--root needs a path}" && pwd)"; ROOT_EXPLICIT=1; shift 2 ;;
+    --confirm-windows-disabled) CONFIRM_WINDOWS_DISABLED=1; shift ;;
+    --windows-host) WINDOWS_HOST="${2:?--windows-host needs an ssh host}"; shift 2 ;;
     --subject) SUBJECT="${2:?--subject needs a path}"; shift 2 ;;
     --report-subject) REPORT_SUBJECT="${2:?--report-subject needs a path}"; shift 2 ;;
     --ecosystem-map) ECOSYSTEM_MAP="${2:?--ecosystem-map needs a path}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
     --keepalive-subject) KEEPALIVE_SUBJECT="${2:?--keepalive-subject needs a path}"; shift 2 ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,19p' "$0"; exit 0 ;;
     *) echo "install-schedule: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -78,6 +103,9 @@ if [ "$(uname -s)" != "Darwin" ]; then
   echo "install-schedule: this is the macOS installer; on Windows run engine/install-schedule.ps1" >&2
   exit 2
 fi
+
+# shellcheck source=install-schedule.lib.sh
+. "$HERE/install-schedule.lib.sh"
 
 UID_="$(id -u)"
 DOMAIN="gui/$UID_"
@@ -109,6 +137,30 @@ if [ "$UNINSTALL" = 1 ]; then
   done
   if [ "$DRY" = 1 ]; then say "dry run: nothing was unloaded or removed"; else say "uninstalled"; fi
   exit 0
+fi
+
+# ---- which factory -----------------------------------------------------------
+#
+# See the header. The common git directory differs from the git directory only
+# in a linked worktree; symbolic-ref fails on a detached HEAD.
+if [ "$ROOT_EXPLICIT" = 0 ]; then
+  GIT_DIR_="$(git -C "$FACTORY" rev-parse --path-format=absolute --git-dir 2>/dev/null || true)"
+  GIT_COMMON_="$(git -C "$FACTORY" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  BRANCH_="$(git -C "$FACTORY" symbolic-ref --short -q HEAD 2>/dev/null || true)"
+  NOT_HERE=""
+  if [ -z "$GIT_DIR_" ]; then
+    NOT_HERE="$FACTORY is not a git checkout (or git is not installed)"
+  elif [ "$GIT_DIR_" != "$GIT_COMMON_" ]; then
+    NOT_HERE="$FACTORY is a linked worktree of $(dirname "$GIT_COMMON_")"
+  elif [ "$BRANCH_" != "main" ]; then
+    NOT_HERE="$FACTORY is on ${BRANCH_:-a detached HEAD}, not main"
+  fi
+  if [ -n "$NOT_HERE" ]; then
+    echo "install-schedule: REFUSED - $NOT_HERE." >&2
+    echo "    launchd agents outlive this checkout; they must point at the main checkout on main." >&2
+    echo "    Run the installer from there, or name the factory explicitly with --root <path>." >&2
+    exit 2
+  fi
 fi
 
 # ---- the guards that matter --------------------------------------------------
@@ -203,6 +255,22 @@ say ""
 
 act mkdir -p "$AGENTS" "$LOGS" "$STATE_DIR"
 
+# The Windows twin of each job that must run on one host only. See the header.
+windows_twin() {
+  case "$1" in
+    com.refer.factory.schedule) echo LivingFactory-Schedule ;;
+    com.refer.factory.keepalive) echo LivingFactory-KeepAlive ;;
+    *) echo "" ;;
+  esac
+}
+
+# Collected, never fatal mid-loop: one job that fails to load must not leave
+# the jobs after it unloaded. Bash 3.2 with set -u cannot expand an empty
+# array, so these are newline-separated strings.
+FAILURES=""
+REFUSED=""
+fail() { say "$1: FAILED - $2"; FAILURES="${FAILURES}  $1: $2"$'\n'; }
+
 installed=0
 for label in "${LABELS[@]}"; do
   if [ "$label" = com.refer.factory.nightreport ] && [ ! -f "$REPORT_SUBJECT/tools/factory/night-report.cjs" ]; then
@@ -233,22 +301,85 @@ for label in "${LABELS[@]}"; do
     cat "$STAGE/$label.plist"
     say "---- end $label ----"
   fi
+
+  # One active host at a time. Rendered and linted above either way, so a
+  # refusal never hides a broken template.
+  TWIN="$(windows_twin "$label")"
+  if [ -n "$TWIN" ]; then
+    if [ "$CONFIRM_WINDOWS_DISABLED" = 0 ]; then
+      say "$label: REFUSED TO LOAD - the Windows box's $TWIN may still be running, and one host at a time runs the heartbeat."
+      say "    Disable $TWIN on the Windows box, then re-run with --confirm-windows-disabled."
+      REFUSED="${REFUSED}  $label (twin of $TWIN): no --confirm-windows-disabled"$'\n'
+      continue
+    fi
+    TWIN_SAYS="$(windows_task_state "$WINDOWS_HOST" "$TWIN")"
+    TWIN_VERDICT="${TWIN_SAYS%%$'\t'*}"
+    TWIN_DETAIL="${TWIN_SAYS#*$'\t'}"
+    case "$TWIN_VERDICT" in
+      disabled) say "$label: $WINDOWS_HOST reports $TWIN Disabled - this Mac takes it over" ;;
+      absent) say "$label: $WINDOWS_HOST has no $TWIN task - this Mac takes it over" ;;
+      unreachable)
+        say "WARNING: $label: could not ask $WINDOWS_HOST about $TWIN ($TWIN_DETAIL)."
+        say "    Continuing on the operator's --confirm-windows-disabled. If that box is up with $TWIN enabled, both machines now run it."
+        ;;
+      *)
+        say "$label: REFUSED TO LOAD - $WINDOWS_HOST reports $TWIN as ${TWIN_DETAIL:-$TWIN_VERDICT}, not Disabled, despite --confirm-windows-disabled."
+        say "    Disable it there (schtasks /change /tn $TWIN /disable) and re-run."
+        REFUSED="${REFUSED}  $label (twin of $TWIN): $WINDOWS_HOST says ${TWIN_DETAIL:-$TWIN_VERDICT}"$'\n'
+        continue
+        ;;
+    esac
+  fi
+
   # Re-running is how a job is changed: out with the old copy, in with the new.
   # A bootout of a job that is not loaded fails, and that is not an error here.
+  # launchd tears a job down AFTER bootout returns, so the bootstrap waits for
+  # it to be gone and retries; see install-schedule.lib.sh.
   if [ "$DRY" = 1 ]; then
     act launchctl bootout "$DOMAIN/$label"
+    act cp "$STAGE/$label.plist" "$AGENTS/$label.plist"
+    act launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
   else
     launchctl bootout "$DOMAIN/$label" >/dev/null 2>&1 || true
+    if ! launchd_wait_gone "$DOMAIN/$label"; then
+      fail "$label" "still loaded ten seconds after bootout; the old copy was left running and not replaced"
+      continue
+    fi
+    if ! cp "$STAGE/$label.plist" "$AGENTS/$label.plist"; then
+      fail "$label" "could not write $AGENTS/$label.plist"
+      continue
+    fi
+    if ! launchd_bootstrap "$DOMAIN" "$AGENTS/$label.plist" "$DOMAIN/$label"; then
+      fail "$label" "launchctl bootstrap failed three times ($LAUNCHD_LAST_ERROR)"
+      continue
+    fi
   fi
-  act cp "$STAGE/$label.plist" "$AGENTS/$label.plist"
-  act launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
   installed=$((installed + 1))
 done
 
+# Said at the end, after every other job has had its turn, and the exit
+# status carries it: 1 for a job that failed to load, 3 for a refusal alone.
+finish() {
+  local code=0
+  if [ -n "$REFUSED" ]; then
+    say ""
+    say "NOT LOADED - one active host at a time:"
+    printf '%s' "$REFUSED"
+    code=3
+  fi
+  if [ -n "$FAILURES" ]; then
+    say ""
+    say "FAILED TO LOAD:"
+    printf '%s' "$FAILURES"
+    code=1
+  fi
+  exit "$code"
+}
+
 say ""
 if [ "$DRY" = 1 ]; then
-  say "dry run: $installed job(s) rendered and linted; nothing was installed"
-  exit 0
+  say "dry run: $installed job(s) rendered, linted and would be loaded; nothing was installed"
+  finish
 fi
 
 # Read back, as the PowerShell installer reads the task back: a job that did
@@ -266,3 +397,4 @@ if [ "${SLEEP:-x}" != "0" ]; then
   say "NOTE: pmset says this Mac sleeps after ${SLEEP:-?} minute(s) idle. A sleeping Mac does not tick, and autonomy-check reports it."
   say "      Changing it is a system setting and the operator's call: sudo pmset -a sleep 0"
 fi
+finish

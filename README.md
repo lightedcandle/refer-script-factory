@@ -31,6 +31,10 @@ receipt, `engine/factory-resume.cjs`, as four more agents). Both tick `engine/sc
 with the primary subject as the working directory; the Windows box is the
 rollback path, so its task, launchers and code paths are unchanged. Everything
 the machines say to the Mac lives in one library, `machines/platform.cjs`.
+Only one host runs the heartbeat at a time: the Mac installer loads the
+schedule and watchdog agents only with `--confirm-windows-disabled`, after asking
+the Windows box over ssh that its twins are Disabled. Without `--root` it runs
+only from the main checkout on `main`.
 
 Two things that are easy to get wrong here:
 
@@ -155,7 +159,9 @@ gate:machines    every machine parses, no literal U+FEFF in any parsed file,
 gate:pulse-belt  a card actually moves incoming -> belt -> resolved on a real
                  clock, and a tick that did not happen still shows as a hole
 gate:launchd     the Mac's five launchd agents render, lint and carry the
-                 heartbeat's fields; --dry-run touches nothing (SKIP off a Mac)
+                 heartbeat's fields; --dry-run touches nothing; one host at a
+                 time, the factory-root guard and the bootout/bootstrap retry
+                 are driven against stand-in ssh and launchctl (SKIP off a Mac)
 test             compile, then ~37 dist/test/*.test.js in sequence
 verify:core      src/core type-checks standalone, and imports nothing outside
                  itself or from vscode
