@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  THE RESUME RECEIPT, ON A MAC. The twin of the MSI's Startup-folder entry
+  sovereign-factory-resume.cmd: once, at load - which for a LaunchAgent is the
+  user's logon - run engine/factory-resume.cjs, which settles, opens the Claude
+  app if it is not running, verifies that the schedule agent is loaded and the
+  board answers, and writes the marker at REFER_RESUME_MARKER that Telechurch's
+  resume-proof.cjs reads. host-restart and emergency-reboot hold until it does.
+
+  RunAtLoad and no interval: one run per load. A load that is not a logon (the
+  installer reloading it mid-boot) writes a marker resume-proof calls "run by
+  hand", and the writer refuses to let such a run replace this boot's proof.
+
+  A Mac restarted without automatic login loads no LaunchAgent at all - this
+  one included - so after a restart the factory comes back at the first login.
+
+  A TEMPLATE - engine/install-schedule.sh fills it in.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.refer.factory.resume</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__NODE__</string>
+		<string>__FACTORY__/engine/factory-resume.cjs</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__FACTORY__</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>REFER_FACTORY_ROOT</key>
+		<string>__FACTORY__</string>
+		<key>REFER_OS_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_UNIVERSAL_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_SOVEREIGN_ROOT</key>
+		<string>__HOME__/dev/SovereignNode</string>
+		<key>REFER_ECOSYSTEM_MAP</key>
+		<string>__ECOSYSTEM_MAP__</string>
+		<key>TC_PR_CHECK_HOME</key>
+		<string>__HOME__/dev/Telechurch-pr-check</string>
+		<key>TC_WALK_NIGHTLY_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+		<key>TC_WALK_BUILDER_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-builder</string>
+		<key>REFER_REBOOT_LEDGER</key>
+		<string>__HOME__/dev/_mac/state/factory-reboots.json</string>
+		<key>REFER_RESUME_MARKER</key>
+		<string>__HOME__/dev/_mac/state/factory-resume.json</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/resume.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/resume.err.log</string>
+</dict>
+</plist>

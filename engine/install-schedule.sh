@@ -22,6 +22,7 @@
 #   com.refer.factory.nightreport  LivingFactory-NightReport  07:00 daily, night-report.cjs
 #   com.refer.factory.keepalive    LivingFactory-KeepAlive  every 10 minutes, keep-alive.cjs --act
 #                                                           then emergency-reboot.cjs --act
+#   com.refer.factory.resume       sovereign-factory-resume.cmd  at logon, engine/factory-resume.cjs
 #
 # Machine-wide state - the reboot ledger and the resume marker - lives in
 # ~/dev/_mac/state, named to every job by REFER_REBOOT_LEDGER and
@@ -83,7 +84,7 @@ DOMAIN="gui/$UID_"
 AGENTS="$HOME/Library/LaunchAgents"
 LOGS="$HOME/Library/Logs/refer-factory"
 TEMPLATES="$FACTORY/engine/launchd"
-LABELS=(com.refer.factory.schedule com.refer.factory.board com.refer.factory.nightreport com.refer.factory.keepalive)
+LABELS=(com.refer.factory.schedule com.refer.factory.board com.refer.factory.nightreport com.refer.factory.keepalive com.refer.factory.resume)
 
 say() { printf '%s\n' "$*"; }
 # Printed in dry-run, run otherwise. Arguments are quoted on the way out so the
@@ -119,6 +120,7 @@ NODE="$(command -v node || true)"
 [ -n "$NODE" ] || NODE=/opt/homebrew/bin/node
 [ -x "$NODE" ] || { echo "install-schedule: no node at $NODE - install it or put it on PATH" >&2; exit 2; }
 [ -f "$FACTORY/engine/schedule.cjs" ] || { echo "install-schedule: no engine at $FACTORY/engine/schedule.cjs - refusing to install a job that would fail every 5 minutes" >&2; exit 2; }
+[ -f "$FACTORY/engine/factory-resume.cjs" ] || { echo "install-schedule: no resume writer at $FACTORY/engine/factory-resume.cjs" >&2; exit 2; }
 [ -f "$FACTORY/engine/serve-tracker.cjs" ] || { echo "install-schedule: no board server at $FACTORY/engine/serve-tracker.cjs" >&2; exit 2; }
 [ -d "$SUBJECT" ] || { echo "install-schedule: no subject at $SUBJECT - the engine resolves its subject from the working directory" >&2; exit 2; }
 SUBJECT="$(cd "$SUBJECT" && pwd)"

@@ -79,7 +79,7 @@ try {
   const r = install(ARGS);
   const out = r.stdout || "";
   check("--dry-run exits 0", r.status === 0, `${r.status}\n${r.stderr}`);
-  check("all four agents render and lint", (out.match(/\(lint OK\)/g) || []).length === 4, out);
+  check("all five agents render and lint", (out.match(/\(lint OK\)/g) || []).length === 5, out);
   check("the machine-wide state folder is made, under ~/dev/_mac, not SovereignNode", out.includes(`would run: mkdir -p ${home}/Library/LaunchAgents ${home}/Library/Logs/refer-factory ${home}/dev/_mac/state`), out);
   check("no placeholder survives rendering", !/__[A-Z_]+__/.test(out.split("DRY RUN")[1] || out), out);
   check("launchctl is only ever named, never run", /would run: launchctl bootstrap gui\/\d+ /.test(out));
@@ -123,8 +123,15 @@ try {
   );
 
   // Every agent gets the same environment, so a station sees one world whichever job ran it.
-  const envs = ["com.refer.factory.schedule", "com.refer.factory.board", "com.refer.factory.nightreport", "com.refer.factory.keepalive"].map((l) => JSON.stringify((plistOf(l) || {}).EnvironmentVariables || null));
-  check("all four agents carry one identical environment", envs.every((e) => e !== "null" && e === envs[0]), envs.join("\n"));
+  const envs = ["com.refer.factory.schedule", "com.refer.factory.board", "com.refer.factory.nightreport", "com.refer.factory.keepalive", "com.refer.factory.resume"].map((l) => JSON.stringify((plistOf(l) || {}).EnvironmentVariables || null));
+  check("all five agents carry one identical environment", envs.every((e) => e !== "null" && e === envs[0]), envs.join("\n"));
+
+  const rs = plistOf("com.refer.factory.resume");
+  check(
+    "the resume writer runs once at load and never on an interval, from the factory",
+    !!rs && rs.RunAtLoad === true && rs.StartInterval === undefined && rs.StartCalendarInterval === undefined && rs.KeepAlive === undefined && rs.ProgramArguments[1] === `${factory}/engine/factory-resume.cjs` && rs.WorkingDirectory === factory,
+    rs && JSON.stringify(rs),
+  );
 
   const ka = plistOf("com.refer.factory.keepalive");
   const nodeQ = `'${(sched && sched.ProgramArguments[0]) || ""}'`;
@@ -158,11 +165,11 @@ try {
   ceiling("CEILING-OK 6h - fixture");
 
   const noKeep = install(["--dry-run", "--root", factory, "--report-subject", report, "--ecosystem-map", map, "--keepalive-subject", join(base, "nowhere")]);
-  check("no keep-alive.cjs, no watchdog agent", noKeep.status === 0 && (noKeep.stdout.match(/\(lint OK\)/g) || []).length === 3 && /keepalive: no .* - not installed/.test(noKeep.stdout), noKeep.stdout);
+  check("no keep-alive.cjs, no watchdog agent", noKeep.status === 0 && (noKeep.stdout.match(/\(lint OK\)/g) || []).length === 4 && /keepalive: no .* - not installed/.test(noKeep.stdout), noKeep.stdout);
 
   // A repo without a night report has no morning report - the .ps1's rule.
   const noReport = install(["--dry-run", "--root", factory, "--report-subject", join(base, "nowhere"), "--ecosystem-map", map, "--keepalive-subject", tc]);
-  check("no night-report.cjs, no night report agent", noReport.status === 0 && (noReport.stdout.match(/\(lint OK\)/g) || []).length === 3 && /nightreport: no .* - not installed/.test(noReport.stdout), noReport.stdout);
+  check("no night-report.cjs, no night report agent", noReport.status === 0 && (noReport.stdout.match(/\(lint OK\)/g) || []).length === 4 && /nightreport: no .* - not installed/.test(noReport.stdout), noReport.stdout);
 
   // A missing map is warned about, not fatal: the engine ticks the primary alone.
   const noMap = install(["--dry-run", "--root", factory, "--report-subject", report, "--ecosystem-map", join(base, "no-map.json"), "--keepalive-subject", tc]);
@@ -173,20 +180,37 @@ try {
   const bad = install(ARGS);
   check("a placeholder left unrendered is refused", bad.status !== 0 && /__BOGUS__/.test(bad.stderr), bad.stderr);
 
+  // No resume writer, no install: the agent would fail at every logon and hold
+  // both restart stations forever, which is the state it exists to end.
+  const writer = join(factory, "engine/factory-resume.cjs");
+  const kept = readFileSync(writer);
+  rmSync(writer);
+  const noWriter = install(ARGS);
+  check("no resume writer, no install", noWriter.status === 2 && /no resume writer at/.test(noWriter.stderr), noWriter.stderr);
+  writeFileSync(writer, kept);
+
   // The guard the .ps1 has: no engine, no install.
   rmSync(join(factory, "engine/schedule.cjs"));
   const noEngine = install(ARGS);
   check("no engine, no install", noEngine.status === 2 && /no engine at/.test(noEngine.stderr), noEngine.stderr);
 
   const un = install(["--uninstall", "--dry-run", "--root", factory]);
-  check("--uninstall --dry-run names the bootouts and changes nothing", un.status === 0 && (un.stdout.match(/would run: launchctl bootout/g) || []).length === 4 && !existsSync(join(home, "Library")), un.stdout + un.stderr);
+  check("--uninstall --dry-run names the bootouts and changes nothing", un.status === 0 && (un.stdout.match(/would run: launchctl bootout/g) || []).length === 5 && !existsSync(join(home, "Library")), un.stdout + un.stderr);
 } finally {
   rmSync(base, { recursive: true, force: true });
 }
 
+// The resume writer's own self-test - every branch on stand-ins, the board
+// probe against real loopback servers - because the agent above is only as
+// good as the receipt it writes.
+{
+  const st = spawnSync(process.execPath, [join(REPO, "engine/factory-resume.cjs"), "--self-test"], { encoding: "utf8", timeout: 60000 });
+  check("engine/factory-resume.cjs --self-test passes", st.status === 0 && /factory-resume self-test: all passed/.test(st.stdout), (st.stdout || "") + (st.stderr || ""));
+}
+
 console.log("");
 if (!failures.length) {
-  console.log("PASS - the four launchd agents render, lint and carry the heartbeat's fields; --dry-run touches nothing.");
+  console.log("PASS - the five launchd agents render, lint and carry the heartbeat's fields; --dry-run touches nothing.");
   process.exit(0);
 }
 console.error(`FAIL - ${failures.length}: ${failures.join(", ")}`);
