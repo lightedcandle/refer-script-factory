@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  THE HEARTBEAT, ON A MAC. The twin of the Windows task LivingFactory-Schedule
+  (engine/install-schedule.ps1): every five minutes, run engine/schedule.cjs
+  with its working directory set to the primary subject - the factory itself,
+  unless the installer was given another. The engine resolves its subject from
+  the working directory, never from its own location, so this field is the
+  whole answer to "which repo is primary", exactly as the task's was.
+
+  A TEMPLATE. engine/install-schedule.sh fills the placeholders (__HOME__, __FACTORY__, __NODE__ ...) and writes
+  the result to ~/Library/LaunchAgents. Edit this file and re-run the installer;
+  do not edit the installed copy, which the next install overwrites.
+
+  StartInterval, not StartCalendarInterval: launchd never starts a second copy
+  while one is running (the Windows task's IgnoreNew), and ticks missed while
+  the Mac slept are coalesced into one on wake (the task's StartWhenAvailable).
+  The engine still cannot tick a sleeping Mac, which is why autonomy-check asks
+  pmset for sleep 0 rather than trusting this. RunAtLoad ticks once
+  the moment it is loaded, so a fresh install proves itself at once.
+
+  AbandonProcessGroup: when a tick ends, launchd would otherwise kill every
+  process left in its process group. The intake worker's agents and a revived
+  board server are started detached (their own session), so they are not in
+  it - this is the belt and braces for anything a station starts that is not.
+
+  The environment is spelled out because launchd gives a job almost none: no
+  Homebrew on PATH, and none of the E:/ defaults the machines fall back to mean
+  anything here.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.refer.factory.schedule</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__NODE__</string>
+		<string>__FACTORY__/engine/schedule.cjs</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__SUBJECT__</string>
+	<key>StartInterval</key>
+	<integer>300</integer>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>REFER_FACTORY_ROOT</key>
+		<string>__FACTORY__</string>
+		<key>REFER_OS_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_UNIVERSAL_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_SOVEREIGN_ROOT</key>
+		<string>__HOME__/dev/SovereignNode</string>
+		<key>REFER_ECOSYSTEM_MAP</key>
+		<string>__ECOSYSTEM_MAP__</string>
+		<key>TC_PR_CHECK_HOME</key>
+		<string>__HOME__/dev/Telechurch-pr-check</string>
+		<key>TC_WALK_NIGHTLY_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/schedule.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/schedule.err.log</string>
+</dict>
+</plist>

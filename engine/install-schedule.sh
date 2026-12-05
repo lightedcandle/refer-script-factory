@@ -1,0 +1,200 @@
+#!/bin/bash
+# Give the factory a heartbeat on a Mac. The macOS twin of
+# engine/install-schedule.ps1 - read that file's header for why the heartbeat
+# exists at all; nothing in the reasoning changed, only the operating system.
+#
+#   engine/install-schedule.sh                       install (or update) and load
+#   engine/install-schedule.sh --dry-run             render and lint, touch nothing
+#   engine/install-schedule.sh --uninstall           unload and remove
+#   engine/install-schedule.sh --root <factory>      a factory other than this one
+#   engine/install-schedule.sh --subject <repo>      primary subject (default: the factory)
+#   engine/install-schedule.sh --report-subject <repo>   the repo with night-report.cjs
+#                                                    (default: ~/dev/Telechurch-e2e-v2)
+#   engine/install-schedule.sh --ecosystem-map <file>    (default: ~/dev/_mac/ecosystem-map.json)
+#
+# PLAN-MAC-HOST-001, 2026-12-05. Three launchd agents from the templates in
+# engine/launchd/, each a twin of something the Windows box already runs:
+#
+#   com.refer.factory.schedule     LivingFactory-Schedule   every 5 minutes, engine/schedule.cjs
+#   com.refer.factory.board        board-serve-check's job  serve-tracker.cjs on 47390, kept alive
+#   com.refer.factory.nightreport  LivingFactory-NightReport  07:00 daily, night-report.cjs
+#
+# The templates carry __PLACEHOLDERS__; this fills them, lints the result with
+# plutil, writes it to ~/Library/LaunchAgents and loads it with
+# `launchctl bootstrap gui/<uid>`. Re-running it is how a job is CHANGED, not
+# just created - the old copy is booted out first - which is the PowerShell
+# installer's CREATE_OR_UPDATE, and the script-first rule: edit the template,
+# run this once.
+#
+# It runs in the logged-in user's GUI domain on purpose, as the Windows task
+# runs in the logged-on user's context: a LaunchDaemon would need root, and the
+# factory's agents need the user's own claude sign-in and ~/.claude store.
+#
+# --dry-run is the only mode a session should use without the operator: it
+# renders every template into a temporary directory, lints each one, prints
+# them and the commands it WOULD run, and exits. Nothing under ~/Library is
+# written and launchctl is never called.
+
+set -euo pipefail
+shopt -u patsub_replacement 2>/dev/null || true # bash 5.2 reads & in a replacement; 3.2 has no such option
+
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FACTORY="$(cd "$HERE/.." && pwd)"
+SUBJECT=""
+REPORT_SUBJECT="$HOME/dev/Telechurch-e2e-v2"
+ECOSYSTEM_MAP="$HOME/dev/_mac/ecosystem-map.json"
+DRY=0
+UNINSTALL=0
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --root) FACTORY="$(cd "${2:?--root needs a path}" && pwd)"; shift 2 ;;
+    --subject) SUBJECT="${2:?--subject needs a path}"; shift 2 ;;
+    --report-subject) REPORT_SUBJECT="${2:?--report-subject needs a path}"; shift 2 ;;
+    --ecosystem-map) ECOSYSTEM_MAP="${2:?--ecosystem-map needs a path}"; shift 2 ;;
+    --dry-run) DRY=1; shift ;;
+    --uninstall) UNINSTALL=1; shift ;;
+    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    *) echo "install-schedule: unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+SUBJECT="${SUBJECT:-$FACTORY}"
+
+if [ "$(uname -s)" != "Darwin" ]; then
+  echo "install-schedule: this is the macOS installer; on Windows run engine/install-schedule.ps1" >&2
+  exit 2
+fi
+
+UID_="$(id -u)"
+DOMAIN="gui/$UID_"
+AGENTS="$HOME/Library/LaunchAgents"
+LOGS="$HOME/Library/Logs/refer-factory"
+TEMPLATES="$FACTORY/engine/launchd"
+LABELS=(com.refer.factory.schedule com.refer.factory.board com.refer.factory.nightreport)
+
+say() { printf '%s\n' "$*"; }
+# Printed in dry-run, run otherwise. Arguments are quoted on the way out so the
+# printed line is one a person could paste.
+act() {
+  if [ "$DRY" = 1 ]; then
+    printf 'would run:'; printf ' %q' "$@"; printf '\n'
+  else
+    "$@"
+  fi
+}
+
+# ---- uninstall ---------------------------------------------------------------
+if [ "$UNINSTALL" = 1 ]; then
+  for label in "${LABELS[@]}"; do
+    if [ "$DRY" = 1 ] || launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
+      act launchctl bootout "$DOMAIN/$label" || say "  $label: bootout reported an error (it may already be gone)"
+    else
+      say "  $label: not loaded"
+    fi
+    if [ -f "$AGENTS/$label.plist" ] || [ "$DRY" = 1 ]; then act rm -f "$AGENTS/$label.plist"; fi
+  done
+  if [ "$DRY" = 1 ]; then say "dry run: nothing was unloaded or removed"; else say "uninstalled"; fi
+  exit 0
+fi
+
+# ---- the guards that matter --------------------------------------------------
+#
+# The PowerShell installer's own reasoning: registering a job whose script is
+# missing gives a heartbeat that fails every five minutes while the board still
+# says ALIVE. Refusing costs nothing.
+NODE="$(command -v node || true)"
+[ -n "$NODE" ] || NODE=/opt/homebrew/bin/node
+[ -x "$NODE" ] || { echo "install-schedule: no node at $NODE - install it or put it on PATH" >&2; exit 2; }
+[ -f "$FACTORY/engine/schedule.cjs" ] || { echo "install-schedule: no engine at $FACTORY/engine/schedule.cjs - refusing to install a job that would fail every 5 minutes" >&2; exit 2; }
+[ -f "$FACTORY/engine/serve-tracker.cjs" ] || { echo "install-schedule: no board server at $FACTORY/engine/serve-tracker.cjs" >&2; exit 2; }
+[ -d "$SUBJECT" ] || { echo "install-schedule: no subject at $SUBJECT - the engine resolves its subject from the working directory" >&2; exit 2; }
+SUBJECT="$(cd "$SUBJECT" && pwd)"
+[ -d "$TEMPLATES" ] || { echo "install-schedule: no templates at $TEMPLATES" >&2; exit 2; }
+if [ ! -f "$ECOSYSTEM_MAP" ]; then
+  # Not fatal: the engine ticks the primary subject and says "no ecosystem map
+  # found, ticking this repo only" - but the fan-out to every other repo is off
+  # until the file exists, and that should be said now rather than discovered.
+  say "WARNING: no ecosystem map at $ECOSYSTEM_MAP - the schedule will tick $SUBJECT only, with no fan-out, until it exists"
+fi
+
+# XML-escaped, because a value lands inside <string>.
+xml() { local v="$1"; v="${v//&/&amp;}"; v="${v//</&lt;}"; v="${v//>/&gt;}"; printf '%s' "$v"; }
+
+render() {
+  local src="$1" out
+  out="$(cat "$src")"
+  out="${out//__FACTORY__/$(xml "$FACTORY")}"
+  out="${out//__SUBJECT__/$(xml "$SUBJECT")}"
+  out="${out//__REPORT_SUBJECT__/$(xml "$REPORT_SUBJECT")}"
+  out="${out//__ECOSYSTEM_MAP__/$(xml "$ECOSYSTEM_MAP")}"
+  out="${out//__NODE__/$(xml "$NODE")}"
+  out="${out//__HOME__/$(xml "$HOME")}"
+  if printf '%s' "$out" | grep -q '__[A-Z_]*__'; then
+    echo "install-schedule: $src still carries a placeholder after rendering: $(printf '%s' "$out" | grep -o '__[A-Z_]*__' | sort -u | tr '\n' ' ')" >&2
+    return 1
+  fi
+  printf '%s\n' "$out"
+}
+
+STAGE="$(mktemp -d "${TMPDIR:-/tmp}/refer-launchd.XXXXXX")"
+trap 'rm -rf "$STAGE"' EXIT
+
+say "factory         $FACTORY"
+say "primary subject $SUBJECT"
+say "report subject  $REPORT_SUBJECT"
+say "ecosystem map   $ECOSYSTEM_MAP"
+say "node            $NODE"
+say "domain          $DOMAIN"
+[ "$DRY" = 1 ] && say "DRY RUN - rendering and linting only; nothing under ~/Library is written and launchctl is not called"
+say ""
+
+act mkdir -p "$AGENTS" "$LOGS"
+
+installed=0
+for label in "${LABELS[@]}"; do
+  if [ "$label" = com.refer.factory.nightreport ] && [ ! -f "$REPORT_SUBJECT/tools/factory/night-report.cjs" ]; then
+    # Exactly the PowerShell installer's rule: a repo without a night report
+    # has no morning report, and an already installed one is left as it is.
+    say "$label: no $REPORT_SUBJECT/tools/factory/night-report.cjs - not installed"
+    continue
+  fi
+  render "$TEMPLATES/$label.plist" > "$STAGE/$label.plist"
+  plutil -lint "$STAGE/$label.plist" >/dev/null || { echo "install-schedule: $label renders to an invalid plist:" >&2; plutil -lint "$STAGE/$label.plist" >&2; exit 1; }
+  if [ "$DRY" = 1 ]; then
+    say "---- $AGENTS/$label.plist (lint OK) ----"
+    cat "$STAGE/$label.plist"
+    say "---- end $label ----"
+  fi
+  # Re-running is how a job is changed: out with the old copy, in with the new.
+  # A bootout of a job that is not loaded fails, and that is not an error here.
+  if [ "$DRY" = 1 ]; then
+    act launchctl bootout "$DOMAIN/$label"
+  else
+    launchctl bootout "$DOMAIN/$label" >/dev/null 2>&1 || true
+  fi
+  act cp "$STAGE/$label.plist" "$AGENTS/$label.plist"
+  act launchctl bootstrap "$DOMAIN" "$AGENTS/$label.plist"
+  installed=$((installed + 1))
+done
+
+say ""
+if [ "$DRY" = 1 ]; then
+  say "dry run: $installed job(s) rendered and linted; nothing was installed"
+  exit 0
+fi
+
+# Read back, as the PowerShell installer reads the task back: a job that did
+# not load is said out loud here, not discovered on the board tomorrow.
+for label in "${LABELS[@]}"; do
+  if launchctl print "$DOMAIN/$label" >/dev/null 2>&1; then
+    say "$label: loaded - $(launchctl print "$DOMAIN/$label" | grep -m1 -E '^[[:space:]]*state = ' | sed 's/^[[:space:]]*//')"
+  elif [ -f "$AGENTS/$label.plist" ]; then
+    say "$label: NOT LOADED although $AGENTS/$label.plist exists - check $LOGS"
+  fi
+done
+SLEEP="$(pmset -g | awk '$1 == "sleep" { print $2; exit }')"
+if [ "${SLEEP:-x}" != "0" ]; then
+  say ""
+  say "NOTE: pmset says this Mac sleeps after ${SLEEP:-?} minute(s) idle. A sleeping Mac does not tick, and autonomy-check reports it."
+  say "      Changing it is a system setting and the operator's call: sudo pmset -a sleep 0"
+fi

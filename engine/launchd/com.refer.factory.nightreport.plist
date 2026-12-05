@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  THE MORNING REPORT, ON A MAC. The twin of the Windows task
+  LivingFactory-NightReport: once a day at 07:00, run the report subject's own
+  tools/factory/night-report.cjs with its working directory in that repo
+  (Telechurch's tool - it never moved with the engine). A Mac asleep at 07:00
+  runs it on wake, as the task's StartWhenAvailable did.
+
+  Installed only when the report subject has the script, exactly as the
+  PowerShell installer registers the task only then.
+
+  A TEMPLATE - engine/install-schedule.sh fills it in.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.refer.factory.nightreport</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__NODE__</string>
+		<string>__REPORT_SUBJECT__/tools/factory/night-report.cjs</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__REPORT_SUBJECT__</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>7</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>REFER_FACTORY_ROOT</key>
+		<string>__FACTORY__</string>
+		<key>REFER_OS_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_UNIVERSAL_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_SOVEREIGN_ROOT</key>
+		<string>__HOME__/dev/SovereignNode</string>
+		<key>REFER_ECOSYSTEM_MAP</key>
+		<string>__ECOSYSTEM_MAP__</string>
+		<key>TC_PR_CHECK_HOME</key>
+		<string>__HOME__/dev/Telechurch-pr-check</string>
+		<key>TC_WALK_NIGHTLY_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/nightreport.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/nightreport.err.log</string>
+</dict>
+</plist>
