@@ -37,7 +37,7 @@
 	<key>EnvironmentVariables</key>
 	<dict>
 		<key>PATH</key>
-		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:__HOME__/.local/bin</string>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
 		<key>HOME</key>
 		<string>__HOME__</string>
 		<key>REFER_FACTORY_ROOT</key>
@@ -54,6 +54,12 @@
 		<string>__HOME__/dev/Telechurch-pr-check</string>
 		<key>TC_WALK_NIGHTLY_HOME</key>
 		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+		<key>TC_WALK_BUILDER_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-builder</string>
+		<key>REFER_REBOOT_LEDGER</key>
+		<string>__HOME__/dev/_mac/state/factory-reboots.json</string>
+		<key>REFER_RESUME_MARKER</key>
+		<string>__HOME__/dev/_mac/state/factory-resume.json</string>
 	</dict>
 	<key>StandardOutPath</key>
 	<string>__HOME__/Library/Logs/refer-factory/board.log</string>

@@ -25,8 +25,8 @@ is the working doc, and `machines/kind.cjs` is the belt's only vocabulary.
 Scheduler task `LivingFactory-Schedule`, installed by
 `engine/install-schedule.ps1`. On macOS it is the launchd agent
 `com.refer.factory.schedule`, installed by `engine/install-schedule.sh` from the
-templates in `engine/launchd/` (with the board server and the 07:00 night
-report as two more agents). Both tick `engine/schedule.cjs` every five minutes
+templates in `engine/launchd/` (with the board server, the 07:00 night
+report and Telechurch's ten-minute keep-alive watchdog as three more agents). Both tick `engine/schedule.cjs` every five minutes
 with the primary subject as the working directory; the Windows box is the
 rollback path, so its task, launchers and code paths are unchanged. Everything
 the machines say to the Mac lives in one library, `machines/platform.cjs`.
@@ -153,7 +153,7 @@ gate:machines    every machine parses, no literal U+FEFF in any parsed file,
                  every declared read-only path returns what it should
 gate:pulse-belt  a card actually moves incoming -> belt -> resolved on a real
                  clock, and a tick that did not happen still shows as a hole
-gate:launchd     the Mac's three launchd agents render, lint and carry the
+gate:launchd     the Mac's four launchd agents render, lint and carry the
                  heartbeat's fields; --dry-run touches nothing (SKIP off a Mac)
 test             compile, then ~37 dist/test/*.test.js in sequence
 verify:core      src/core type-checks standalone, and imports nothing outside

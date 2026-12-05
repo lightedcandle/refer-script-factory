@@ -11,6 +11,8 @@
 #   engine/install-schedule.sh --report-subject <repo>   the repo with night-report.cjs
 #                                                    (default: ~/dev/Telechurch-e2e-v2)
 #   engine/install-schedule.sh --ecosystem-map <file>    (default: ~/dev/_mac/ecosystem-map.json)
+#   engine/install-schedule.sh --keepalive-subject <repo>  the repo with keep-alive.cjs
+#                                                    (default: ~/dev/Telechurch-e2e-v2)
 #
 # PLAN-MAC-HOST-001, 2026-12-05. Three launchd agents from the templates in
 # engine/launchd/, each a twin of something the Windows box already runs:
@@ -18,6 +20,14 @@
 #   com.refer.factory.schedule     LivingFactory-Schedule   every 5 minutes, engine/schedule.cjs
 #   com.refer.factory.board        board-serve-check's job  serve-tracker.cjs on 47390, kept alive
 #   com.refer.factory.nightreport  LivingFactory-NightReport  07:00 daily, night-report.cjs
+#   com.refer.factory.keepalive    LivingFactory-KeepAlive  every 10 minutes, keep-alive.cjs --act
+#                                                           then emergency-reboot.cjs --act
+#
+# Machine-wide state - the reboot ledger and the resume marker - lives in
+# ~/dev/_mac/state, named to every job by REFER_REBOOT_LEDGER and
+# REFER_RESUME_MARKER. On Windows it lived under E:/SovereignNode/state;
+# SovereignNode is retired and does not exist on the Mac, so the installer
+# makes the folder rather than letting a station invent one.
 #
 # The templates carry __PLACEHOLDERS__; this fills them, lints the result with
 # plutil, writes it to ~/Library/LaunchAgents and loads it with
@@ -43,6 +53,8 @@ FACTORY="$(cd "$HERE/.." && pwd)"
 SUBJECT=""
 REPORT_SUBJECT="$HOME/dev/Telechurch-e2e-v2"
 ECOSYSTEM_MAP="$HOME/dev/_mac/ecosystem-map.json"
+KEEPALIVE_SUBJECT="$HOME/dev/Telechurch-e2e-v2"
+STATE_DIR="$HOME/dev/_mac/state"
 DRY=0
 UNINSTALL=0
 
@@ -54,7 +66,8 @@ while [ $# -gt 0 ]; do
     --ecosystem-map) ECOSYSTEM_MAP="${2:?--ecosystem-map needs a path}"; shift 2 ;;
     --dry-run) DRY=1; shift ;;
     --uninstall) UNINSTALL=1; shift ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    --keepalive-subject) KEEPALIVE_SUBJECT="${2:?--keepalive-subject needs a path}"; shift 2 ;;
+    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
     *) echo "install-schedule: unknown argument $1" >&2; exit 2 ;;
   esac
 done
@@ -70,7 +83,7 @@ DOMAIN="gui/$UID_"
 AGENTS="$HOME/Library/LaunchAgents"
 LOGS="$HOME/Library/Logs/refer-factory"
 TEMPLATES="$FACTORY/engine/launchd"
-LABELS=(com.refer.factory.schedule com.refer.factory.board com.refer.factory.nightreport)
+LABELS=(com.refer.factory.schedule com.refer.factory.board com.refer.factory.nightreport com.refer.factory.keepalive)
 
 say() { printf '%s\n' "$*"; }
 # Printed in dry-run, run otherwise. Arguments are quoted on the way out so the
@@ -127,6 +140,8 @@ render() {
   out="${out//__SUBJECT__/$(xml "$SUBJECT")}"
   out="${out//__REPORT_SUBJECT__/$(xml "$REPORT_SUBJECT")}"
   out="${out//__ECOSYSTEM_MAP__/$(xml "$ECOSYSTEM_MAP")}"
+  out="${out//__KEEPALIVE_SUBJECT__/$(xml "$KEEPALIVE_SUBJECT")}"
+  out="${out//__KEEPALIVE_SH__/$(xml "$KEEPALIVE_SH")}"
   out="${out//__NODE__/$(xml "$NODE")}"
   out="${out//__HOME__/$(xml "$HOME")}"
   if printf '%s' "$out" | grep -q '__[A-Z_]*__'; then
@@ -136,6 +151,40 @@ render() {
   printf '%s\n' "$out"
 }
 
+# ---- the watchdog's command line, and whether its second stage is armed ----------
+#
+# Install-keep-alive.ps1's rule, kept exactly: the escalation is ARMED only when
+# emergency-reboot.cjs itself answers --prove-ceiling with "CEILING-OK <n>h" and
+# n is at least six. Anything else installs the first stage alone, because an
+# escalation with no restart ceiling reboots forever when the cause survives the
+# reboot. The probe writes nothing and arms nothing, so --dry-run asks it too.
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
+KEEPALIVE_SH=""
+KEEPALIVE_ARMED=0
+KEEPALIVE_WHY="not asked"
+if [ -f "$KEEPALIVE_SUBJECT/tools/factory/keep-alive.cjs" ]; then
+  KEEPALIVE_SUBJECT="$(cd "$KEEPALIVE_SUBJECT" && pwd)"
+  KEEPALIVE_SH="$(q "$NODE") tools/factory/keep-alive.cjs --act"
+  if [ -f "$KEEPALIVE_SUBJECT/tools/factory/emergency-reboot.cjs" ]; then
+    CEILING_SAYS="$(cd "$KEEPALIVE_SUBJECT" && "$NODE" tools/factory/emergency-reboot.cjs --prove-ceiling 2>&1)" && CEILING_CODE=0 || CEILING_CODE=$?
+    HOURS="$(printf '%s' "$CEILING_SAYS" | sed -n 's/.*CEILING-OK[[:space:]]*\([0-9.]*\)h.*/\1/p' | head -1)"
+    if [ "$CEILING_CODE" = 0 ] && [ -n "$HOURS" ] && awk -v h="$HOURS" 'BEGIN { exit !(h >= 6) }'; then
+      KEEPALIVE_ARMED=1
+      KEEPALIVE_WHY="${HOURS}h, proven by the station itself"
+      # ';' and not '&&': the Windows task runs its second action whatever the
+      # first returned, and the escalation exists for exactly the runs where
+      # the first stage did not work.
+      KEEPALIVE_SH="$KEEPALIVE_SH; $(q "$NODE") tools/factory/emergency-reboot.cjs --act"
+    elif [ -n "$HOURS" ]; then
+      KEEPALIVE_WHY="the station reports a ${HOURS}h ceiling, under the six-hour floor"
+    else
+      KEEPALIVE_WHY="the station answered '${CEILING_SAYS:-nothing}' and exited $CEILING_CODE - it does not prove a ceiling"
+    fi
+  else
+    KEEPALIVE_WHY="no tools/factory/emergency-reboot.cjs in $KEEPALIVE_SUBJECT"
+  fi
+fi
+
 STAGE="$(mktemp -d "${TMPDIR:-/tmp}/refer-launchd.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
 
@@ -143,12 +192,14 @@ say "factory         $FACTORY"
 say "primary subject $SUBJECT"
 say "report subject  $REPORT_SUBJECT"
 say "ecosystem map   $ECOSYSTEM_MAP"
+say "keep-alive in   $KEEPALIVE_SUBJECT"
+say "state folder    $STATE_DIR"
 say "node            $NODE"
 say "domain          $DOMAIN"
 [ "$DRY" = 1 ] && say "DRY RUN - rendering and linting only; nothing under ~/Library is written and launchctl is not called"
 say ""
 
-act mkdir -p "$AGENTS" "$LOGS"
+act mkdir -p "$AGENTS" "$LOGS" "$STATE_DIR"
 
 installed=0
 for label in "${LABELS[@]}"; do
@@ -157,6 +208,21 @@ for label in "${LABELS[@]}"; do
     # has no morning report, and an already installed one is left as it is.
     say "$label: no $REPORT_SUBJECT/tools/factory/night-report.cjs - not installed"
     continue
+  fi
+  if [ "$label" = com.refer.factory.keepalive ]; then
+    if [ -z "$KEEPALIVE_SH" ]; then
+      say "$label: no $KEEPALIVE_SUBJECT/tools/factory/keep-alive.cjs - not installed"
+      continue
+    fi
+    if [ "$KEEPALIVE_ARMED" = 1 ]; then
+      say "$label: second stage ARMED - ceiling $KEEPALIVE_WHY"
+    else
+      # The .ps1's shout, kept: a second stage quietly absent looks exactly like
+      # a second stage quietly working.
+      say "$label: REFUSED TO ARM THE SECOND STAGE - this Mac will not be restarted by the factory."
+      say "    why: $KEEPALIVE_WHY"
+      say "    The first stage is installed; only the restart is withheld. Sync the checkout and re-run to arm it."
+    fi
   fi
   render "$TEMPLATES/$label.plist" > "$STAGE/$label.plist"
   plutil -lint "$STAGE/$label.plist" >/dev/null || { echo "install-schedule: $label renders to an invalid plist:" >&2; plutil -lint "$STAGE/$label.plist" >&2; exit 1; }

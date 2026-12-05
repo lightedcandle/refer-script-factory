@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  THE WATCHDOG, ON A MAC. The twin of the Windows task LivingFactory-KeepAlive
+  (Telechurch's tools/factory/install-keep-alive.ps1): every ten minutes, in the
+  Telechurch repo, run keep-alive.cjs - ticks the engine itself if the pulse
+  card has gone stale - and then emergency-reboot.cjs, the second stage.
+
+  TWO ACTIONS, RUN IN ORDER WHATEVER THE FIRST RETURNS. The Windows task carries
+  them as two actions, and Task Scheduler runs the second whether or not the
+  first failed; `;` in one /bin/sh -c line is the same. Neither may be a factory
+  trigger: a station cannot be its own liveness check.
+
+  THE SECOND STAGE IS ARMED ONLY WHEN IT PROVES ITS CEILING, as the .ps1 arms
+  it. engine/install-schedule.sh runs emergency-reboot.cjs with its
+  prove-ceiling flag and puts the second command into the shell line only on
+  CEILING-OK of six hours or more; otherwise the watchdog is installed with the
+  first stage alone and the installer says so loudly.
+
+  RunAtLoad false: the first check is ten minutes after load, as the task's
+  first repetition is. A TEMPLATE - engine/install-schedule.sh fills it in.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.refer.factory.keepalive</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>__KEEPALIVE_SH__</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__KEEPALIVE_SUBJECT__</string>
+	<key>StartInterval</key>
+	<integer>600</integer>
+	<key>RunAtLoad</key>
+	<false/>
+	<key>AbandonProcessGroup</key>
+	<true/>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>REFER_FACTORY_ROOT</key>
+		<string>__FACTORY__</string>
+		<key>REFER_OS_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_UNIVERSAL_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_SOVEREIGN_ROOT</key>
+		<string>__HOME__/dev/SovereignNode</string>
+		<key>REFER_ECOSYSTEM_MAP</key>
+		<string>__ECOSYSTEM_MAP__</string>
+		<key>TC_PR_CHECK_HOME</key>
+		<string>__HOME__/dev/Telechurch-pr-check</string>
+		<key>TC_WALK_NIGHTLY_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+		<key>TC_WALK_BUILDER_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-builder</string>
+		<key>REFER_REBOOT_LEDGER</key>
+		<string>__HOME__/dev/_mac/state/factory-reboots.json</string>
+		<key>REFER_RESUME_MARKER</key>
+		<string>__HOME__/dev/_mac/state/factory-resume.json</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/keepalive.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/keepalive.err.log</string>
+</dict>
+</plist>
