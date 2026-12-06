@@ -239,6 +239,16 @@ const MANIFEST = {
     why: "every darwin branch - command tokenizing, executable lookup, system_profiler, lsof, launchctl, pmset, the board window and the detached dispatch start - on injected platforms and fixture output; the answer is a property of the code, not of the host",
     expect: (out) => out.includes("platform self-test: all passed"),
   },
+  // Where autonomy-check reads "a restart is survivable" from. Its subject is
+  // the ecosystem map and other repos' belt folders, never the fixture, so it is
+  // proved on its own temp repos: own record, the declaring repo's record, a
+  // record from another machine, from an earlier boot, inactive and absent repos.
+  "restart-record.cjs": {
+    args: ["--self-test"],
+    exit: 0,
+    why: "every branch of where the restart record is found and whether it is evidence here - other host, earlier boot, no host, no boot, no map, inactive repo, declared-but-never-run - on temp repos and fixed instants",
+    expect: (out) => out.includes("restart-record self-test: all passed"),
+  },
   "pulse-belt.cjs": { args: ["--list"], exit: 0, why: "--list derives the cycle and writes nothing. On a fixture with no pulse-belt.jsonl this is the first-run path: one card, two empty stages, and NOT reported as a gap, because never-run and stopped are different facts" },
   "pulse-check.cjs": { args: ["--json"], exit: 1, why: "the fixture's trigger has never run and two records name nothing to trigger - both are real faults and it must say so" },
   // ITS SUBJECT IS THE HOST'S SCREENS, NOT THE FIXTURE - only the store and the

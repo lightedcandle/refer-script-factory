@@ -65,10 +65,15 @@ const belt = fs.existsSync(path.join(CTX, "findings.jsonl"))
 // Discovery and the schedule state both come from triggers.cjs, so the file
 // suffix and the state key exist in one place - see that file for why.
 const { discoverTriggers, readScheduleState } = require("./triggers.cjs");
+const { findRestartRecord, ecosystemMapPath } = require("./restart-record.cjs");
 
 const schedule = readScheduleState(CTX);
 const pulse = readJson(path.join(CTX, "pulse.json"), null);
-const restart = readJson(path.join(CTX, "host-restart.json"), null);
+// host-restart is a HOST station declared by one repo; this check runs in every
+// repo. restart-record.cjs finds the record (this repo's, else the declaring
+// repo's) and says whether it is evidence about this machine at this boot.
+const restartFind = findRestartRecord({ ctx: CTX, mapPath: ecosystemMapPath() });
+const restart = restartFind.record;
 
 const stations = discoverTriggers(ROOT);
 
@@ -135,8 +140,12 @@ const add = (id, name, met, detail, why) => conditions.push({ id, name, met: met
   add(
     "restart-survivable",
     "A restart is survivable, proven at a real boot",
-    !!(r && r.ok),
-    !restart ? "host-restart has never run" : r ? r.why : "no RESUMABLE condition reported",
+    !!(r && r.ok && !restartFind.stale),
+    !restart
+      ? restartFind.why
+      : restartFind.stale
+        ? restartFind.stale
+        : (r ? r.why : "no RESUMABLE condition reported") + (restartFind.source ? ` (read from ${restartFind.source})` : ""),
     "Armed is not proven. Until a real logon writes the marker, a restart the factory schedules is one it may not survive.",
   );
 }
