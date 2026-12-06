@@ -157,6 +157,30 @@ function resume({ now, uptimeS, settleMs, waitMs = 2 * MIN, pollMs = 5000, port,
   return { marker, write, why };
 }
 
+/**
+ * THE BOARD WINDOW AT LOGON - the Mac half of the MSI's sovereign-factory-board.cmd,
+ * which opened the board in its own window at every logon (board-host.ps1 -Keep,
+ * on monitor 2). The Mac had the server back at logon but no window: the operator,
+ * 2026-12-06, "I remember on msi it opened in its own window". This run is the one
+ * thing that already happens once per logon and already knows the board answers,
+ * so it opens the window here rather than in a sixth agent.
+ *
+ * What changes from the MSI, and why: one window, opened once. The Mac mini has
+ * one screen, not a spare monitor, so a fullscreen board kept on top would cover
+ * the work - it is a normal window (platform.cjs openBoard: Chrome --app) that
+ * the operator can move or close, and closing it is respected until next logon.
+ *
+ * Only at a logon (inside the logon grace), only when the board answered, never
+ * in a dry run, and off when REFER_BOARD_WINDOW=0.
+ */
+function boardWindowDecision({ boardAnswers, sinceBootMs, dry, env = {} }) {
+  if (dry) return { open: false, why: "dry run" };
+  if (env.REFER_BOARD_WINDOW === "0") return { open: false, why: "REFER_BOARD_WINDOW=0" };
+  if (!boardAnswers) return { open: false, why: "the board did not answer, so there is nothing to show" };
+  if (sinceBootMs > LOGON_GRACE_MS) return { open: false, why: `not a logon (${Math.round(sinceBootMs / MIN)}m after boot) - the window opens at logon only` };
+  return { open: true, why: "logon, and the board answers" };
+}
+
 function readMarker(p) {
   try {
     return JSON.parse(fs.readFileSync(p, "utf8").replace(/^\uFEFF/, ""));
@@ -165,7 +189,7 @@ function readMarker(p) {
   }
 }
 
-module.exports = { resume, readMarker, isClaudeApp, LOGON_GRACE_MS };
+module.exports = { resume, readMarker, isClaudeApp, boardWindowDecision, LOGON_GRACE_MS };
 
 // ---------------------------------------------------------------------------
 
@@ -225,6 +249,14 @@ if (require.main === module) {
     check("a helper or the CLI is not the app", isClaudeApp("Claude Helper (GPU)\nclaude\n"), false);
     check("the live ps answer is a boolean", typeof appRunning(), "boolean");
     check("--settle 0 runs at once", run({ settleMs: 0 }).marker.ranAt, "2026-12-05T08:01:00.000Z");
+
+    // The board window at logon.
+    const bw = (o) => boardWindowDecision({ boardAnswers: true, sinceBootMs: 2 * MIN, dry: false, env: {}, ...o }).open;
+    check("a logon with the board answering opens the window", bw({}), true);
+    check("a board that does not answer opens nothing", bw({ boardAnswers: false }), false);
+    check("a run past the logon grace (an installer reload) opens nothing", bw({ sinceBootMs: 200 * MIN }), false);
+    check("a dry run opens nothing", bw({ dry: true }), false);
+    check("REFER_BOARD_WINDOW=0 turns it off", bw({ env: { REFER_BOARD_WINDOW: "0" } }), false);
 
     // The receipt, judged by resume-proof's own rules (resume-proof.cjs judge):
     // same boot within 5 minutes, ran within the logon grace, verified === true.
@@ -314,8 +346,21 @@ if (require.main === module) {
   });
   log(`verified: ${marker.verified} (schedule ${marker.checks.scheduleLoaded ? "loaded" : "NOT loaded"}, board ${marker.checks.boardAnswers ? "answers" : "does NOT answer"}); app ${marker.alreadyRunning ? "already running" : marker.launched ? "launched" : "not launched"}`);
 
+  const bw = boardWindowDecision({ boardAnswers: marker.checks.boardAnswers, sinceBootMs: Date.parse(marker.ranAt) - Date.parse(marker.bootedAt), dry: DRY, env: process.env });
+  if (bw.open) {
+    try {
+      P.openBoard(`http://127.0.0.1:${port}`);
+      log("board window opened");
+    } catch (err) {
+      // The window is a courtesy; it never decides verified.
+      log(`board window NOT opened: ${err.message}`);
+    }
+  } else {
+    log(`board window not opened: ${bw.why}`);
+  }
+
   if (DRY) {
-    console.log(JSON.stringify({ marker, wouldWrite: write, why, to: MARKER }, null, 2));
+    console.log(JSON.stringify({ marker, wouldWrite: write, why, boardWindow: bw, to: MARKER }, null, 2));
   } else if (write) {
     fs.mkdirSync(path.dirname(MARKER), { recursive: true });
     // writeFileSync with a string writes UTF-8 with no BOM - the trap the .ps1
