@@ -1,6 +1,6 @@
 {
   "schema": "refer.domain-script-registry.v1",
-  "updated_at": "2026-09-15T03:43:16.392Z",
+  "updated_at": "2026-12-05T22:56:54.495Z",
   "rule": "Before direct work, identify the domain and check that domain's registry/check_first surfaces for an existing script.",
   "domains": [
     {
@@ -32,6 +32,18 @@
           "command": "node machines/pulse-belt.cjs --list"
         },
         {
+          "name": "schedule",
+          "command": "node engine/schedule.cjs"
+        },
+        {
+          "name": "schedule:list",
+          "command": "node engine/schedule.cjs --list"
+        },
+        {
+          "name": "schedule:dry",
+          "command": "node engine/schedule.cjs --dry"
+        },
+        {
           "name": "gate:machines",
           "command": "node scripts/ci/machines-gate.mjs"
         },
@@ -42,6 +54,10 @@
         {
           "name": "gate:pulse-belt",
           "command": "node scripts/ci/pulse-belt-cycle.mjs"
+        },
+        {
+          "name": "gate:launchd",
+          "command": "node scripts/ci/launchd-dry-run.mjs"
         },
         {
           "name": "compile",
@@ -73,7 +89,7 @@
         },
         {
           "name": "verify",
-          "command": "npm run gate:machines && npm run gate:pulse-belt && npm run test && npm run verify:core"
+          "command": "npm run gate:machines && npm run gate:pulse-belt && npm run gate:launchd && npm run test && npm run verify:core"
         },
         {
           "name": "refer:server",
@@ -500,7 +516,68 @@
           "status": "active"
         }
       ],
-      "discovered_package_scripts": []
+      "discovered_package_scripts": [
+        {
+          "name": "check",
+          "command": "node tools/check.mjs"
+        },
+        {
+          "name": "forms:generate",
+          "command": "node tools/forms/generate.mjs"
+        },
+        {
+          "name": "forms:check",
+          "command": "node tools/forms-library-check.mjs"
+        },
+        {
+          "name": "start:local",
+          "command": "wrangler pages dev public --port 8788"
+        },
+        {
+          "name": "deploy",
+          "command": "node tools/deploy.mjs --deploy"
+        },
+        {
+          "name": "deploy:dry",
+          "command": "node tools/deploy.mjs"
+        },
+        {
+          "name": "supabase:push",
+          "command": "node tools/supabase-push.mjs"
+        },
+        {
+          "name": "supabase:push:dry",
+          "command": "node tools/supabase-push.mjs --dry-run"
+        },
+        {
+          "name": "formula:benchmark",
+          "command": "node tools/formula-contract-benchmark.mjs"
+        },
+        {
+          "name": "retrieval:sync",
+          "command": "node tools/retrieval-sync.mjs"
+        },
+        {
+          "name": "seed:smoke",
+          "command": "node tools/seed-pack-smoke.mjs"
+        },
+        {
+          "name": "sms:factory",
+          "command": "node tools/sms-script-factory.mjs"
+        },
+        {
+          "name": "sms:route",
+          "command": "node tools/sms-script-factory.mjs route"
+        },
+        {
+          "name": "sms:validate",
+          "command": "node tools/sms-script-factory.mjs validate"
+        },
+        {
+          "name": "sms:regex",
+          "command": "node tools/sms-script-factory.mjs regex"
+        }
+      ]
     },
     {
       "id": "refer-zo-bootstrap",

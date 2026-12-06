@@ -250,7 +250,12 @@ scenario("K. no override at all - it finds its own factory without being told", 
     });
     const rep = JSON.parse(r.stdout);
     check("K exits clean", 0, r.status);
-    check("K resolved to the real factory it lives in", true, rep.factory.endsWith("refer-script-factory") || rep.factory.includes("worktrees"));
+    // Compared with the checkout this test lives in, not with a directory NAME.
+    // The name test held only while every checkout was called
+    // refer-script-factory or sat under a worktrees folder; a second clone on
+    // another host (the macOS port, 2026-12-05, cloned as rsf-mac) failed it
+    // while resolving exactly the right factory.
+    check("K resolved to the real factory it lives in", true, resolve(rep.factory) === REPO || rep.factory.endsWith("refer-script-factory") || rep.factory.includes("worktrees"));
     check("K and reports itself as universal", true, rep.universal);
   },
 });

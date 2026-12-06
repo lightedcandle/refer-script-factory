@@ -173,14 +173,25 @@ const safely = (what, fn, fallback) => {
   }
 };
 
-const mon = safely("monitors", monitors, []);
-const pnp = asArray(safely("monitor ancestry", () => parse(ps(MONITOR_PS), []), []));
-const sinkDoc = safely("wireless sinks", () => parse(ps(SINKS_PS), {}), {});
-const remembered = asArray(safely("remembered pairings", () => parse(ps(REMEMBERED_PS), []), []));
-const capability = safely("miracast capability", () => parse(ps(CAPABILITY_PS), {}), {});
+// ON macOS (PLAN-MAC-HOST-001) there is no kiosk.ps1, no PnP tree, no
+// SWD\WiFiDirect and no netsh. The screens come from system_profiler through
+// machines/platform.cjs, numbered the same way (main display first); a screen is
+// wireless when system_profiler names it AirPlay. The four Windows probes are
+// not run at all - they are NOT APPLICABLE here, which is a different fact from
+// "could not read", so they are listed under notApplicable rather than added to
+// readFailures. The sink registry keeps whatever it already held; a Mac adds
+// nothing to it, because AirPlay gives no receiver MAC to key it on.
+const WIN = process.platform === "win32";
+const PLATFORM = WIN ? null : require("./platform.cjs");
+const notApplicable = WIN ? [] : ["monitor ancestry", "wireless sinks", "remembered pairings", "miracast capability"].map((w) => `${w}: a Windows probe, not run on ${process.platform}`);
+const mon = WIN ? safely("monitors", monitors, []) : safely("monitors", () => PLATFORM.listDisplays(), []);
+const pnp = WIN ? asArray(safely("monitor ancestry", () => parse(ps(MONITOR_PS), []), [])) : [];
+const sinkDoc = WIN ? safely("wireless sinks", () => parse(ps(SINKS_PS), {}), {}) : {};
+const remembered = WIN ? asArray(safely("remembered pairings", () => parse(ps(REMEMBERED_PS), []), [])) : [];
+const capability = WIN ? safely("miracast capability", () => parse(ps(CAPABILITY_PS), {}), {}) : {};
 
-const wirelessMonitors = pnp.filter((m) => /#Miracast$/i.test(String(m.Parent || "")));
-const wiredCount = pnp.filter((m) => String(m.Status) === "OK" && !/#Miracast$/i.test(String(m.Parent || ""))).length;
+const wirelessMonitors = WIN ? pnp.filter((m) => /#Miracast$/i.test(String(m.Parent || ""))) : mon.filter((m) => m.wireless);
+const wiredCount = WIN ? pnp.filter((m) => String(m.Status) === "OK" && !/#Miracast$/i.test(String(m.Parent || ""))).length : mon.filter((m) => !m.wireless).length;
 
 // A sink is identified by MAC wherever one can be read, because the friendly
 // name is the only other candidate and two receivers of the same model share it.
@@ -236,7 +247,7 @@ for (const mac of Object.keys(sinks)) if (!sinksSeen.has(mac)) sinks[mac] = { ..
 const report = {
   checkedAt: now,
   repo: path.basename(ROOT),
-  host: process.env.COMPUTERNAME || null,
+  host: WIN ? process.env.COMPUTERNAME || null : PLATFORM.computerName(),
   miracast: capability.line || null,
   projecting: !!sinkDoc.projecting,
   displays: mon.map((m) => {
@@ -249,10 +260,12 @@ const report = {
   counts: { screens: mon.length, wired: wiredCount, wireless: wirelessMonitors.length },
   sinks,
   readFailures,
+  ...(WIN ? {} : { notApplicable }),
   // Said out loud in the artefact, not only in this file's header, because the
   // next reader will be a session that never saw the measurement.
-  connectNote:
-    "Discovery and memory both work from a plain script; starting the projection does not. ProjectionManager.StartProjectingAsync refuses a desktop process (\"The parameter is incorrect\") because it wants view ids only a packaged app has. Auto-connect therefore needs either a packaged helper or the Connect UI driven deliberately - it is not a missing line of script.",
+  connectNote: !WIN
+    ? "On macOS the screens are read from system_profiler and an AirPlay display is counted as wireless. Nothing here connects to a receiver: AirPlay is chosen from Control Center, and no receiver identity is recorded because system_profiler gives none to key it on."
+    : "Discovery and memory both work from a plain script; starting the projection does not. ProjectionManager.StartProjectingAsync refuses a desktop process (\"The parameter is incorrect\") because it wants view ids only a packaged app has. Auto-connect therefore needs either a packaged helper or the Connect UI driven deliberately - it is not a missing line of script.",
 };
 
 if (!DRY) {
@@ -311,6 +324,7 @@ if (JSON_OUT) {
     );
   }
   for (const f of readFailures) console.log(`     COULD NOT READ - ${f}`);
+  if (!WIN) for (const f of notApplicable) console.log(`     not applicable - ${f}`);
   if (deposited) console.log(`\n  deposited ${deposited}`);
 }
 process.exit(0);

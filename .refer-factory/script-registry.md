@@ -1,6 +1,6 @@
 # Domain Script Registry
 
-Updated: 2026-09-15T03:43:16.392Z
+Updated: 2026-12-05T22:56:54.495Z
 
 Before direct work, identify the domain and check that domain's registry/check_first surfaces for an existing script.
 
@@ -27,9 +27,13 @@ Package scripts discovered in this domain:
 
 - `pulse`: `node machines/pulse-belt.cjs`
 - `pulse:list`: `node machines/pulse-belt.cjs --list`
+- `schedule`: `node engine/schedule.cjs`
+- `schedule:list`: `node engine/schedule.cjs --list`
+- `schedule:dry`: `node engine/schedule.cjs --dry`
 - `gate:machines`: `node scripts/ci/machines-gate.mjs`
 - `gate:prove`: `node scripts/ci/prove-gate-bites.mjs`
 - `gate:pulse-belt`: `node scripts/ci/pulse-belt-cycle.mjs`
+- `gate:launchd`: `node scripts/ci/launchd-dry-run.mjs`
 - `compile`: `tsc -p ./`
 - `compile:core`: `tsc -p tsconfig.core.json --noEmit`
 - `verify:core-boundary`: `node scripts/verify/core-boundary.mjs`
@@ -37,7 +41,7 @@ Package scripts discovered in this domain:
 - `test`: `npm run compile && node dist/test/metrics.test.js && node dist/test/processEvents.test.js && node dist/test/bootstrapDryRun.test.js && node dist/test/bootstrapApply.test.js && node dist/test/bootstrapProcessEvents.test.js && node dist/test/bootstrapHealth.test.js && node dist/test/codebaseMiles.test.js && node dist/test/codebases.test.js && node dist/test/scriptBlueprint.test.js && node dist/test/scriptDna.test.js && node dist/test/scriptographer.test.js && node dist/test/referIntake.test.js && node dist/test/referOrchestrator.test.js && node dist/test/referProcessEvents.test.js && node dist/test/referChatSession.test.js && node dist/test/referChatMode.test.js && node dist/test/referOrchestratorRunner.test.js && node dist/test/referTargetRegistry.test.js && node dist/test/referCoach.test.js && node dist/test/orchestratorRoadmap.test.js && node dist/test/factoryGaps.test.js && node dist/test/schemaValidation.test.js && node dist/test/lawToc.test.js && node dist/test/updateSync.test.js && node dist/test/factoryRegistries.test.js && node dist/test/standaloneLanguage.test.js && node dist/test/authorityResolver.test.js && node dist/test/universalSourceSync.test.js && node dist/test/doctrineCompiler.test.js && node dist/test/scriptionaryTerm.test.js && node dist/test/modificationLoop.test.js && node dist/test/coreApi.test.js && node dist/test/coreBoundary.test.js && node dist/test/cliAdapter.test.js && node dist/test/sovereignNodeMcpClient.test.js && node dist/test/sovereignNodeCli.test.js`
 - `test:cli`: `npm run compile && node dist/test/cliAdapter.test.js`
 - `test:node`: `npm run compile && node dist/test/sovereignNodeMcpClient.test.js && node dist/test/sovereignNodeCli.test.js`
-- `verify`: `npm run gate:machines && npm run gate:pulse-belt && npm run test && npm run verify:core`
+- `verify`: `npm run gate:machines && npm run gate:pulse-belt && npm run gate:launchd && npm run test && npm run verify:core`
 - `refer:server`: `npm run compile && node dist/src/server/referOrchestratorServer.js`
 - `tokens:log`: `node scripts/chat-surface/token-useage.mjs log`
 - `tokens:chat`: `node scripts/chat-surface/token-useage.mjs chat`
@@ -131,6 +135,24 @@ Package scripts discovered in this domain:
 | `alliance.hub.deploy.cloudflare` | `npm --prefix alliance-hub run deploy` | `alliance-hub/tools/deploy.mjs` | Deploy Alliance Hub to Cloudflare Pages only after explicit 'push to Cloudflare' or 'push all' approval. | guarded |
 | `alliance.hub.records.split` | `source migrations` | `alliance-hub/supabase/migrations/20260528164951_wave1_records_split.sql` | Record the verified alliance_records split method: keyed table first, legacy STI fallback during verification, mirror/backfill where needed. | active |
 
+Package scripts discovered in this domain:
+
+- `check`: `node tools/check.mjs`
+- `forms:generate`: `node tools/forms/generate.mjs`
+- `forms:check`: `node tools/forms-library-check.mjs`
+- `start:local`: `wrangler pages dev public --port 8788`
+- `deploy`: `node tools/deploy.mjs --deploy`
+- `deploy:dry`: `node tools/deploy.mjs`
+- `supabase:push`: `node tools/supabase-push.mjs`
+- `supabase:push:dry`: `node tools/supabase-push.mjs --dry-run`
+- `formula:benchmark`: `node tools/formula-contract-benchmark.mjs`
+- `retrieval:sync`: `node tools/retrieval-sync.mjs`
+- `seed:smoke`: `node tools/seed-pack-smoke.mjs`
+- `sms:factory`: `node tools/sms-script-factory.mjs`
+- `sms:route`: `node tools/sms-script-factory.mjs route`
+- `sms:validate`: `node tools/sms-script-factory.mjs validate`
+- `sms:regex`: `node tools/sms-script-factory.mjs regex`
+
 ### REFER Zo Bootstrap
 
 | Script | Command | Entrypoint | Purpose | Status |
@@ -143,5 +165,5 @@ Package scripts discovered in this domain:
 
 ## Files
 
-- JSON: `.refer-factory\script-registry.json`
-- Markdown: `.refer-factory\script-registry.md`
+- JSON: `.refer-factory/script-registry.json`
+- Markdown: `.refer-factory/script-registry.md`

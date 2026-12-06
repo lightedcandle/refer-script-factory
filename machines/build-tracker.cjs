@@ -255,12 +255,21 @@ const stations = [];
 // read as catastrophically worse than it is (4 routes name 13 scripts).
 let scriptsRegistered = null;
 let scriptsTotal = null;
+// WHERE REFER.OS IS, for the labels the ROUTES PROVEN panel cites. It was
+// written as E:/refer.os in three strings while the lookup below already read
+// REFER_OS_ROOT first - so on any host where the law lives elsewhere (the Mac,
+// PLAN-MAC-HOST-001) the panel would cite a path that is not there. Derived from
+// the register actually read, then the variable, then the Windows default, and
+// always with forward slashes - which is the same "E:/refer.os" as before on the
+// Windows box, whichever of the three it came from.
+let REFER_OS_LABEL = String(process.env.REFER_OS_ROOT || "E:/refer.os").replace(/\\/g, "/").replace(/\/+$/, "");
 try {
   const regCandidates = [
     process.env.REFER_OS_ROOT && path.join(process.env.REFER_OS_ROOT, "REFER.OS/manifests/factory.routes.json"),
     "E:/refer.os/REFER.OS/manifests/factory.routes.json",
   ].filter(Boolean);
   const regPath = regCandidates.find((p) => fs.existsSync(p));
+  if (regPath) REFER_OS_LABEL = path.resolve(regPath, "../../..").replace(/\\/g, "/");
   if (regPath) {
     const named = new Set();
     for (const r of readJson(regPath, { routes: [] }).routes || []) {
@@ -3315,14 +3324,14 @@ explains("foot:routes", {
         },
   purpose: {
     text: "Every route in the register was worked out from scratch at least once by somebody with no way to find out it already existed, and that cost is invisible - it looks exactly like ordinary work. This fraction is how much of the machinery has stopped costing that.",
-    source: "E:/refer.os/REFER.OS/refer.factory.md · section 0",
+    source: `${REFER_OS_LABEL}/REFER.OS/refer.factory.md · section 0`,
   },
   wiring: [
-    wire("what it counts", "distinct scripts named as machinery by a registered route", "E:/refer.os/REFER.OS/manifests/factory.routes.json · routes[].stations[].machinery"),
+    wire("what it counts", "distinct scripts named as machinery by a registered route", `${REFER_OS_LABEL}/REFER.OS/manifests/factory.routes.json · routes[].stations[].machinery`),
     wire("what the denominator is", `every script under tools/ — ${scriptsTotal == null ? "NOT RECORDED" : scriptsTotal} files ending .cjs, .js, .mjs or .ps1, counted recursively`, "machines/build-tracker.cjs · countScripts"),
     wire("counted at", "build time, from the register and the folder", "machines/build-tracker.cjs"),
     wire("recomputed by", "this build, every time", "build-tracker.trigger.json · every 1h"),
-    wire("what a good value looks like", "up. A miss is an instruction to author the route, not a dead end.", "E:/refer.os/REFER.OS/refer.factory.md · section 0"),
+    wire("what a good value looks like", "up. A miss is an instruction to author the route, not a dead end.", `${REFER_OS_LABEL}/REFER.OS/refer.factory.md · section 0`),
   ],
 });
 

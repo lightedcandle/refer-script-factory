@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  THE ONE BOARD SERVER, ON A MAC. engine/serve-tracker.cjs on port 47390,
+  listening on 127.0.0.1 only (the server binds loopback itself; nothing here
+  can widen it). Its working directory is the factory, as board-serve-check.cjs
+  starts it on Windows: the server resolves every repo from the ecosystem map
+  and uses its own root only for the port file.
+
+  KeepAlive: launchd restarts it whenever it exits. That is why
+  machines/board-serve-check.cjs, on a Mac where this job is loaded, asks
+  launchd to restart it (launchctl kickstart -k) instead of killing it and
+  spawning a second copy - two restarters racing for one port would end with
+  board-port.txt naming the loser.
+
+  A TEMPLATE - engine/install-schedule.sh fills it in.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.refer.factory.board</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>__NODE__</string>
+		<string>__FACTORY__/engine/serve-tracker.cjs</string>
+		<string>--port</string>
+		<string>47390</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>__FACTORY__</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:__HOME__/.local/bin</string>
+		<key>HOME</key>
+		<string>__HOME__</string>
+		<key>REFER_FACTORY_ROOT</key>
+		<string>__FACTORY__</string>
+		<key>REFER_OS_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_UNIVERSAL_ROOT</key>
+		<string>__HOME__/dev/refer.os</string>
+		<key>REFER_SOVEREIGN_ROOT</key>
+		<string>__HOME__/dev/SovereignNode</string>
+		<key>REFER_ECOSYSTEM_MAP</key>
+		<string>__ECOSYSTEM_MAP__</string>
+		<key>TC_PR_CHECK_HOME</key>
+		<string>__HOME__/dev/Telechurch-pr-check</string>
+		<key>TC_WALK_NIGHTLY_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-nightly</string>
+		<key>TC_WALK_BUILDER_HOME</key>
+		<string>__HOME__/dev/Telechurch-walk-builder</string>
+		<key>REFER_REBOOT_LEDGER</key>
+		<string>__HOME__/dev/_mac/state/factory-reboots.json</string>
+		<key>REFER_RESUME_MARKER</key>
+		<string>__HOME__/dev/_mac/state/factory-resume.json</string>
+	</dict>
+	<key>StandardOutPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/board.log</string>
+	<key>StandardErrorPath</key>
+	<string>__HOME__/Library/Logs/refer-factory/board.err.log</string>
+</dict>
+</plist>

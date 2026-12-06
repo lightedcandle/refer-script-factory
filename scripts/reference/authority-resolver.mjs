@@ -4,6 +4,15 @@ import { fileURLToPath } from "node:url";
 
 const root = process.cwd();
 
+// WHERE THE LOCAL AUTHORITIES LIVE. Written as E:/refer.os and E:/SovereignNode
+// until the Mac port (PLAN-MAC-HOST-001, 2026-12-05); the environment now wins
+// and the Windows paths stay as the fallback, so a host that sets nothing reads
+// exactly the paths it always did. Forward slashes and no trailing slash, the
+// shape every source_path below was written in.
+const rootFromEnv = (name, fallback) => String(process.env[name] || fallback).replace(/\\/g, "/").replace(/\/+$/, "");
+const REFER_OS_ROOT = rootFromEnv("REFER_OS_ROOT", "E:/refer.os");
+const SOVEREIGN_ROOT = rootFromEnv("REFER_SOVEREIGN_ROOT", "E:/SovereignNode");
+
 const knownAuthorities = [
   {
     domain: "chat-branch",
@@ -14,7 +23,7 @@ const knownAuthorities = [
         label: "Chat Branch Method",
         authority_class: "local",
         url: null,
-        source_path: "E:/refer.os/REFER.OS/refer.lingo.md",
+        source_path: `${REFER_OS_ROOT}/REFER.OS/refer.lingo.md`,
         scope: "Explicit remote-chat selector for moving a conversation into a repo-specific thread.",
       },
       {
@@ -22,7 +31,7 @@ const knownAuthorities = [
         label: "Chat Branch Classification",
         authority_class: "local",
         url: null,
-        source_path: "E:/refer.os/REFER.OS/refer.chat.md",
+        source_path: `${REFER_OS_ROOT}/REFER.OS/refer.chat.md`,
         scope: "Keeps explicit chat branching separate from Git and general methodology requests.",
       },
     ],
@@ -43,7 +52,7 @@ const knownAuthorities = [
         label: "Branching Method",
         authority_class: "local",
         url: null,
-        source_path: "E:/refer.os/REFER.OS/refer.branch.md",
+        source_path: `${REFER_OS_ROOT}/REFER.OS/refer.branch.md`,
         scope: "Universal owner for general branching methodology and branch-local Git work.",
       },
       {
@@ -51,7 +60,7 @@ const knownAuthorities = [
         label: "Branch Assimilation Method",
         authority_class: "local",
         url: null,
-        source_path: "E:/refer.os/REFER.OS/refer.assimilation.md",
+        source_path: `${REFER_OS_ROOT}/REFER.OS/refer.assimilation.md`,
         scope: "Universal owner for coordinator-led integration of concurrent or multiple branches.",
       },
       {
@@ -59,7 +68,7 @@ const knownAuthorities = [
         label: "Chat Branch Method Boundary",
         authority_class: "local",
         url: null,
-        source_path: "E:/refer.os/REFER.OS/refer.chat.md",
+        source_path: `${REFER_OS_ROOT}/REFER.OS/refer.chat.md`,
         scope: "Reserves Chat Branch Method for explicit remote-chat requests instead of selecting it for general methodology.",
       },
       {
@@ -67,7 +76,7 @@ const knownAuthorities = [
         label: "Branching Method Registry",
         authority_class: "local",
         url: null,
-        source_path: "E:/SovereignNode/docs/method-bank.md",
+        source_path: `${SOVEREIGN_ROOT}/docs/method-bank.md`,
         scope: "Canonical method-bank pointer for the current Branching, Chat Branch, and Assimilation relationships.",
       },
     ],

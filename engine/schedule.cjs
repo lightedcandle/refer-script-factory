@@ -81,6 +81,11 @@
  * when. The same law still applies to it as to `machines/` - it is read off disk
  * by the Windows task at the moment it fires, so saving it is deploying it.
  *
+ * ON macOS (PLAN-MAC-HOST-001, 2026-12-05) the Windows task's place is taken by
+ * the launchd agent `com.refer.factory.schedule`, installed by
+ * engine/install-schedule.sh from engine/launchd/. Same five minutes, same
+ * working directory rule, same law: launchd reads this file off disk too.
+ *
  *   node <factory>/engine/schedule.cjs              tick: fire everything due
  *   node <factory>/engine/schedule.cjs --list       every trigger, when it next fires
  *   node <factory>/engine/schedule.cjs --now <id>   fire one now, floor still applies
@@ -291,7 +296,13 @@ function resolveRun(st) {
   //
   // This is what lets a repo declare HOW it wants a shared machine run without
   // forking the machine - which is the whole point of one copy, many repos.
-  const [name, ...runArgs] = run.slice("factory:".length).trim().split(/\s+/);
+  //
+  // On a Mac the declaration is tokenized rather than split, and the path is
+  // quoted on the way back out, because the result is a string that is split
+  // again below and a factory under "Application Support" carries a space.
+  // Windows keeps the whitespace split it has always had.
+  const WIN = process.platform === "win32";
+  const [name, ...runArgs] = WIN ? run.slice("factory:".length).trim().split(/\s+/) : platformLib().splitCommand(run.slice("factory:".length).trim());
   if (!factoryRoot) {
     throw new Error(
       `station "${st.id}" needs the universal factory and it was not found. Looked in:\n` +
@@ -301,7 +312,17 @@ function resolveRun(st) {
   }
   const p = path.join(factoryRoot, "machines", `${name}.cjs`);
   if (!fs.existsSync(p)) throw new Error(`station "${st.id}" names universal machine "${name}", which is not at ${p}`);
+  if (!WIN) return [`node`, p, ...runArgs].map(platformLib().quoteArg).join(" ");
   return [`node`, p, ...runArgs].join(" ");
+}
+
+// THE MAC'S HALF OF THIS FILE LIVES IN ONE LIBRARY, `<factory>/machines/
+// platform.cjs`, resolved as a sibling the way serve-tracker resolves kind.cjs.
+// Required lazily and only off Windows, so the Windows task runs exactly the
+// code it ran before the port: it never loads the file at all.
+let PLATFORM_LIB = null;
+function platformLib() {
+  return (PLATFORM_LIB ||= require(path.join(__dirname, "../machines/platform.cjs")));
 }
 
 // ---- DO NOT RUN A FILE SOMEBODY IS STILL WRITING ----------------------------
@@ -331,9 +352,16 @@ function resolveRun(st) {
 // scheduler deploys the scheduler - warned about at startup, not blocked,
 // because blocking would need this file to already be running to say so.
 function machineIsMidEdit(command) {
-  const m = String(command).match(/(\S+\.(?:cjs|mjs|js))/);
-  if (!m) return { checked: false, why: "no script path in the command" };
-  let file = m[1];
+  // Off Windows the script is found in the TOKENIZED command, so a quoted path
+  // with a space in it is one path and not two halves. Windows keeps its regex.
+  let file;
+  if (process.platform === "win32") {
+    const m = String(command).match(/(\S+\.(?:cjs|mjs|js))/);
+    file = m ? m[1] : null;
+  } else {
+    file = platformLib().scriptPathOf(command);
+  }
+  if (!file) return { checked: false, why: "no script path in the command" };
   if (!path.isAbsolute(file)) file = path.resolve(ROOT, file);
   if (!fs.existsSync(file)) return { checked: false, why: "the file is not there" };
   let r;
@@ -691,6 +719,8 @@ if (!DRY) {
 // wired repo, which is what "above the apps" has to mean in practice.
 function fanOut() {
   if (!PRIMARY || DRY) return;
+  // REFER_ECOSYSTEM_MAP first: the Mac's launchd plist sets it, because the
+  // map's E:/ paths name nothing there. Windows sets nothing and reads E:/.
   const mapPath = [process.env.REFER_ECOSYSTEM_MAP, "E:/e2e-bridge/governance/ecosystem-map.json"].filter(Boolean).find((p) => fs.existsSync(p));
   if (!mapPath) {
     console.log("schedule: fan-out - no ecosystem map found, ticking this repo only");
@@ -827,14 +857,25 @@ for (const st of due) {
   const started = Date.now();
   let res;
   try {
-    const [cmd, ...args] = command.split(/\s+/);
+    // ON WINDOWS: split on whitespace and handed to cmd.exe, exactly as it has
+    // always been - the rollback path runs this line unchanged.
+    //
+    // ON A MAC (PLAN-MAC-HOST-001, 2026-12-05): launchd starts this engine with
+    // the PATH its plist names and nothing a login shell would add, so a bare
+    // `node` is resolved to the node running this file - process.execPath - and
+    // the command is tokenized with its quotes honoured, so a path with a space
+    // in it reaches the child as one argument. No shell: nothing re-parses it.
+    const plan = process.platform === "win32" ? (() => {
+      const [cmd, ...args] = command.split(/\s+/);
+      return { cmd, args, shell: true };
+    })() : platformLib().spawnPlan(command);
     // windowsHide: every station runs through here, every five minutes. It
     // inherits a hidden console today because run-hidden.vbs starts the engine -
     // but a station is also run by hand and by other callers, and the rule is
     // that nothing the factory starts on its own may put a window on screen.
     // Stated at the one point all of them pass through, rather than trusted to
     // an ancestor two launchers away.
-    res = spawnSync(cmd, args, { cwd: ROOT, encoding: "utf8", shell: process.platform === "win32", windowsHide: true });
+    res = spawnSync(plan.cmd, plan.args, { cwd: ROOT, encoding: "utf8", shell: plan.shell, windowsHide: true });
   } finally {
     // The lock clears whatever happened. A finally, not a happy path.
     s.lockedAt = null;

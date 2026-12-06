@@ -84,7 +84,14 @@ const { spawnSync, execFileSync } = require("child_process");
 // npm puts the real binary under <bin>/node_modules/@anthropic-ai/claude-code/.
 // Anything that is not a file on disk is not returned, so a layout change
 // degrades to the visible-window fallback rather than to a failed dispatch.
-const CLAUDE_EXE = (() => {
+//
+// ON macOS (PLAN-MAC-HOST-001, 2026-12-05) none of that applies - there is no
+// shim, no .exe and no console - and where.exe does not exist. claude is looked
+// up on PATH and then where Homebrew and the per-user installers put it
+// (/opt/homebrew/bin, /usr/local/bin, ~/.local/bin, ~/.claude/local), because
+// launchd's PATH is the plist's and not a login shell's. The Windows block below
+// is not run on a Mac at all, and the Mac lookup is not run on Windows.
+const CLAUDE_EXE = process.platform !== "win32" ? require("./platform.cjs").findExecutable("claude") : (() => {
   const seen = [];
   try {
     for (const line of String(execFileSync("where.exe", ["claude"], { encoding: "utf8", windowsHide: true })).split(/\r?\n/)) {
@@ -597,6 +604,12 @@ public class WL {
 `;
 
 function windowedNow() {
+  // Windows only. On a Mac a headless `claude -p` started with its output in
+  // files has no terminal to be given, so there is no window to count - and
+  // there is no powershell.exe to ask. null, which the report already reads as
+  // "not measured", rather than an empty map that would read as "measured,
+  // none": the two are different facts, as the comment above says.
+  if (process.platform !== "win32") return null;
   try {
     const raw = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", WINDOW_LIST_PS], {
       encoding: "utf8",
@@ -619,6 +632,12 @@ function windowedNow() {
 }
 
 function stillAlive(pid) {
+  // OFF WINDOWS a dispatched agent that died at once is a ZOMBIE: this process
+  // waits in Atomics.wait, so its event loop never reaps the child, and
+  // kill(pid, 0) succeeds on a zombie. ps names the state (Z) and is asked
+  // too; see processAlive in platform.cjs. Windows has no zombies and keeps
+  // exactly the check it always had.
+  if (process.platform !== "win32") return require("./platform.cjs").processAlive(pid);
   try {
     // Signal 0 tests for existence without touching the process.
     process.kill(pid, 0);
@@ -796,6 +815,28 @@ if (SELF_TEST) {
     console.log("  SKIP  no uuid-named transcript in this host's store, so the opened-a-session half was not driven");
   }
 
+  // THE HOST HALF, on whichever host this runs. On Windows nothing here
+  // changed; on a Mac the window probe must say "not measured" rather than
+  // "none", and the claude it found must be a file, not a guess.
+  if (process.platform !== "win32") {
+    check("off Windows the window probe reports not-measured, never an empty desktop", windowedNow() === null, windowedNow());
+    check("off Windows claude is a file on disk or reported missing, never a bare name", CLAUDE_EXE === null || fs.statSync(CLAUDE_EXE).isFile(), CLAUDE_EXE);
+
+    // The survival check, against a child that exits at once while this
+    // process is blocked exactly as the dispatch wait blocks it: the child is
+    // never reaped, sits as a zombie, and must still read as dead.
+    const quick = require("./platform.cjs").startDetached({
+      exe: "/usr/bin/false", argv: [], cwd: dir,
+      logPath: path.join(dir, "q.log"), errPath: path.join(dir, "q.err"), pidPath: path.join(dir, "q.pid"),
+    });
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000);
+    let signalSaysAlive = false;
+    try { process.kill(quick.pid, 0); signalSaysAlive = true; } catch { /* reaped already: the zombie case was not reached */ }
+    check("a dispatched child that exited at once is not counted as RUNNING", quick.pid > 0 && stillAlive(quick.pid) === false, `pid ${quick.pid} stillAlive=${stillAlive(quick.pid)}`);
+    if (signalSaysAlive) check("even though signal 0 alone still calls the unreaped zombie alive", true, "");
+    else { skipped++; console.log("  SKIP  the child was reaped before the check, so the zombie itself was not observed"); }
+  }
+
   fs.rmSync(dir, { recursive: true, force: true });
   const tail = skipped ? ` (${skipped} NOT DRIVEN - see SKIP above)` : "";
   console.log(failed ? `\nintake-worker self-test: ${failed} FAILED${tail}` : `\nintake-worker self-test: all passed${tail}`);
@@ -960,6 +1001,27 @@ if (DISPATCH_ALLOWED && picks.length) {
         const v = String(s);
         return /\s/.test(v) ? psq(`"${v.replace(/"/g, '\\"')}"`) : psq(v);
       };
+      // ON macOS, NONE OF THE ABOVE. There is no console to inherit or be
+      // handed, and spawn() with an argv array gives execve() each element as
+      // it is, so the pointer arrives as one argument without a second quoting
+      // layer. The same argv, the same two log files, the same pid file - so
+      // the survival check below, claim.cjs and session-life read one shape
+      // whichever host started the agent. Detached, so it outlives this tick
+      // and the launchd job that ran it; cwd is the subject repo, as it is on
+      // Windows. See startDetached in platform.cjs.
+      if (process.platform !== "win32") {
+        if (!CLAUDE_EXE) {
+          failedToStart.push({ id: p.r.id, label, why: "claude was not found on PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin or ~/.claude/local" });
+          continue;
+        }
+        const started_ = require("./platform.cjs").startDetached({ exe: CLAUDE_EXE, argv, cwd: ROOT, logPath, errPath, pidPath });
+        if (!started_.pid) {
+          failedToStart.push({ id: p.r.id, label, why: `the launcher wrote no pid (${started_.error || "no reason given"})` });
+          continue;
+        }
+        launched.push({ id: p.r.id, label, session, pid: started_.pid, logPath, errPath });
+        continue;
+      }
       const exe = CLAUDE_EXE || "claude";
       const psCmd =
         `$p = Start-Process -FilePath ${psq(exe)} -ArgumentList @(${argv.map(psqArg).join(",")}) ` +

@@ -21,6 +21,21 @@ law, the guard's behaviour and the branch policy are in `AGENTS.md` under
 *Machines: there is no deploy step, so saving is deploying*; `machines/README.md`
 is the working doc, and `machines/kind.cjs` is the belt's only vocabulary.
 
+**What ticks the scheduler depends on the host.** On Windows it is the Task
+Scheduler task `LivingFactory-Schedule`, installed by
+`engine/install-schedule.ps1`. On macOS it is the launchd agent
+`com.refer.factory.schedule`, installed by `engine/install-schedule.sh` from the
+templates in `engine/launchd/` (with the board server, the 07:00 night
+report, Telechurch's ten-minute keep-alive watchdog and the logon resume
+receipt, `engine/factory-resume.cjs`, as four more agents). Both tick `engine/schedule.cjs` every five minutes
+with the primary subject as the working directory; the Windows box is the
+rollback path, so its task, launchers and code paths are unchanged. Everything
+the machines say to the Mac lives in one library, `machines/platform.cjs`.
+Only one host runs the heartbeat at a time: the Mac installer loads the
+schedule and watchdog agents only with `--confirm-windows-disabled`, after asking
+the Windows box over ssh that its twins are Disabled. Without `--root` it runs
+only from the main checkout on `main`.
+
 Two things that are easy to get wrong here:
 
 - **The machines do not run from this repo.** A consuming repo's scheduler
@@ -143,6 +158,10 @@ gate:machines    every machine parses, no literal U+FEFF in any parsed file,
                  every declared read-only path returns what it should
 gate:pulse-belt  a card actually moves incoming -> belt -> resolved on a real
                  clock, and a tick that did not happen still shows as a hole
+gate:launchd     the Mac's five launchd agents render, lint and carry the
+                 heartbeat's fields; --dry-run touches nothing; one host at a
+                 time, the factory-root guard and the bootout/bootstrap retry
+                 are driven against stand-in ssh and launchctl (SKIP off a Mac)
 test             compile, then ~37 dist/test/*.test.js in sequence
 verify:core      src/core type-checks standalone, and imports nothing outside
                  itself or from vscode

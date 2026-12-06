@@ -159,11 +159,44 @@ const listening = (port) =>
     console.log(`board-serve-check: port ${PORT} is held by something that is NOT the board server - starting ours on the next free port`);
   }
 
-  if (up === "stale") {
+  // ON macOS THE SERVER MAY BELONG TO launchd. engine/launchd/
+  // com.refer.factory.board.plist keeps it alive with KeepAlive, so killing it
+  // here and spawning a second copy would race launchd's own restart: one of
+  // the two would lose the port, take the next one and write THAT to
+  // board-port.txt - two servers and a port file naming the wrong one, the
+  // 09-11 abandoned-port failure by a new road. When the job is loaded, launchd
+  // is asked to restart it (`kickstart -k`), and this machine starts nothing.
+  // When it is not loaded, the Mac does what Windows does: stop the stale
+  // process (found with lsof rather than netstat | findstr) and spawn one.
+  let P = null;
+  let managed = false;
+  if (process.platform !== "win32") {
+    try {
+      P = require("./platform.cjs");
+      managed = process.platform === "darwin" && P.launchdJob(P.LAUNCHD.board).loaded === true;
+    } catch {
+      managed = false;
+    }
+  }
+
+  if (managed && up !== true) {
+    console.log(`board-serve-check: ${up === "stale" ? `server on ${PORT} is older than the code` : up === "foreign" ? `port ${PORT} is held by something else` : `NOT listening on ${PORT}`} - asking launchd to restart ${P.LAUNCHD.board}`);
+    try {
+      P.kickstart(P.LAUNCHD.board);
+    } catch (err) {
+      console.error(`  launchctl kickstart failed: ${String(err.message || err).split("\n")[0]}`);
+    }
+  } else if (up === "stale") {
     // Replace it. The old process is holding the port, so it has to go first -
     // and it is ours, which is the only reason killing it is safe.
     console.log(`board-serve-check: server on ${PORT} is older than the code - replacing it`);
-    try {
+    if (P) {
+      try {
+        for (const pid of P.listeningPids(PORT)) process.kill(pid);
+      } catch {
+        console.error("  could not stop the old server; it will keep serving stale code");
+      }
+    } else try {
       const { execSync } = require("child_process");
       const out = execSync(`netstat -ano -p tcp | findstr LISTENING | findstr :${PORT}`, { encoding: "utf8", windowsHide: true });
       const pid = (out.trim().split(/\s+/).pop() || "").trim();
@@ -186,13 +219,15 @@ const listening = (port) =>
   // console of its own - and a console in an interactive session is a black
   // window on the operator's desktop. The factory's standing rule since
   // 2026-09-15: nothing it starts by itself is allowed to appear.
-  const child = spawn(process.execPath, [SERVER, "--port", String(PORT)], {
-    cwd: FACTORY,
-    detached: true,
-    stdio: "ignore",
-    windowsHide: true,
-  });
-  child.unref();
+  if (!managed) {
+    const child = spawn(process.execPath, [SERVER, "--port", String(PORT)], {
+      cwd: FACTORY,
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+    });
+    child.unref();
+  }
 
   await new Promise((r) => setTimeout(r, 2500));
   // The port the server actually took, which is only the one we asked for when
