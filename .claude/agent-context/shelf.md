@@ -511,3 +511,56 @@ the heartbeat fields to a sibling `.refer-factory/hive-node-heartbeat.json`,
 ignore that, and leave the registry tracked and quiet. Left undone here only
 because it edits a file a live machine writes on a timer, and that wants its own
 pass rather than being tacked onto a cleanup.
+
+### The factory moved to the Mac mini - what is still open - 2026-12-05
+
+**What happened.** Operator, 2026-12-05: make the Mac mini the main machine.
+The clock moved from the MSI to the Mac that evening, about 8:02 PM Eastern
+(PLAN-MAC-HOST-001: #52 the factory runs on macOS, #53 the autonomy check reads
+the restart record where it is written, #54 the board window at logon). On the
+Mac it is five launchd jobs, `com.refer.factory.{schedule,board,nightreport,keepalive,resume}`,
+installed by `engine/install-schedule.sh`; logs in `~/Library/Logs/refer-factory`;
+the map of repos is `~/dev/_mac/ecosystem-map.json`. On the MSI the
+`LivingFactory-*` tasks are Disabled and Claude is removed. A real restart was
+survived on 2026-12-05 at 8:25 PM (schedule and board back, resume marker
+verified).
+
+**Going back** is `engine/install-schedule.sh --uninstall`, then
+`touch ~/dev/_mac/state/factory-stopped`, then re-enabling the MSI's tasks.
+Never both clocks at once.
+
+**Open, each with what would close it:**
+
+1. **`scripts/intake.trigger.json` is deleted in the Mac's working tree and the
+   deletion is not committed.** It was deleted the same way on the MSI before
+   the move, so the move carried it across; who removed it and why is not
+   recorded anywhere. With it gone the clock never runs the intake worker, so
+   work marked Go on the board is collected by nothing. `intake-mode.json` does
+   not exist, which the worker reads as Manual, so restoring the trigger would
+   prepare briefs and start no agent. **Closes when** somebody either restores
+   it (`git restore scripts/intake.trigger.json`) or commits the deletion with
+   the reason. Not restored by the session that found it, because an unexplained
+   deletion on a shared tree is somebody's work until shown otherwise.
+2. **The board window at logon (#54) has not been seen at a real login.** The
+   Mac has not restarted since 2026-12-05, a day before #54 merged. **Closes
+   at** the next Mac restart: the board opens in its own window without anyone
+   asking. The same restart closes two Telechurch threads (its shelf T427,
+   Docker answering before the first pull request is checked; and T436, the
+   live-updates node coming back by itself).
+3. **A staged belt stops a checkout following main.** The move copied the
+   MSI's `.claude/agent-context` into the Mac's Telechurch checkout and left it
+   staged; `checkout-current` rightly refused for a day and the factory ran
+   nothing merged in that time. Fixed 2026-12-06 and proven by a later run
+   moving the checkout unaided. The rule is written in Telechurch's
+   `traps-and-fixtures.md`; **here it closes when** `install-schedule.sh` (or the
+   next host-move checklist) runs `machines/checkout-current.cjs --root <repo> --dry`
+   for every repo on the map and refuses to finish on a refusal.
+4. **Small, recorded so nobody rediscovers them:** on the MSI `E:\e2e-bridge`
+   would not move into `E:\_retired-2026-12-06\` (access denied, holder
+   unknown) and is still in place; Claude in Chrome for this account is
+   installed only in the MSI's Chrome, so browser work "in Chrome" drives the
+   MSI; `~/.zprofile` on the Mac was not changed, so tools find Java themselves.
+
+Already on this register and unchanged by the move: the beat's return code is
+any station's fault (`autonomy` now 6/8 on the Mac, `pulse-check` in the
+belt-less repos), so a beat's health is its stamp, not its exit code.
