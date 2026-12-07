@@ -4277,6 +4277,10 @@ const REPO = path.basename(ROOT);
 // The blueprint toggle in the header shows only where the repo can draw one
 // (PLAN-CIRCUIT-001): the circuit reader is the repo's own station.
 const HAS_CIRCUIT = fs.existsSync(path.join(ROOT, "tools/factory/circuit-build.cjs"));
+// The hive half of the same switch shows only where the repo keeps a book of
+// its devices (Telechurch PLAN-TELECHURCH-HIVE-001): the declaration
+// machines/hive-book.cjs reads is the repo's own.
+const HAS_HIVE = fs.existsSync(path.join(ROOT, "tools/factory/hive.source.json"));
 const LEDGER = path.join(CTX, "factory-ledger.json");
 let ledger = readJson(LEDGER, {});
 // Migrate the flat first version - months at the top level - under this repo.
@@ -5213,10 +5217,16 @@ const html = `<!DOCTYPE html>
         // needs the room (PLAN-CIRCUIT-001). Shown only for a repo that has a
         // circuit reader - a button to a map that cannot be drawn would be the
         // board promising what it does not keep.
-        HAS_CIRCUIT
-          ? `<div data-board-mode="factory" style="display:flex; margin-top:6px; max-width:300px; border:1px solid oklch(0.32 0.012 70); border-radius:4px; overflow:hidden; font-family:${mono}; font-size:12px; letter-spacing:0.08em">
+        //
+        // THE HIVE HALF. Operator, 2026-12-06: "we can even setup a screen on the
+        // script factory to keep track of all the devices in the hive". A third
+        // half, shown only for a repo that keeps a book of its devices, by the
+        // same rule: no button to a page that cannot be drawn.
+        HAS_CIRCUIT || HAS_HIVE
+          ? `<div data-board-mode="factory" style="display:flex; margin-top:6px; max-width:${HAS_CIRCUIT && HAS_HIVE ? 360 : 300}px; border:1px solid oklch(0.32 0.012 70); border-radius:4px; overflow:hidden; font-family:${mono}; font-size:12px; letter-spacing:0.08em">
         <span title="the factory board: the belt and what it is working on" style="flex:1; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 10px; background:oklch(0.24 0.012 70); color:oklch(0.92 0.01 85)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M1 13h14M2 13V7l4 2V7l4 2V4h4v9" style="stroke:currentColor; stroke-width:1.4"></path></svg>FACTORY</span>
-        <a href="/blueprint?repo=${encodeURIComponent(REPO_ID)}" title="flip to the blueprint: how ${esc(REPO)} is wired, block by block - click a block to go inside" style="flex:1; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 10px; background:oklch(0.16 0.012 70); color:oklch(0.74 0.09 230); text-decoration:none; border-left:1px solid oklch(0.32 0.012 70)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" style="stroke:currentColor; stroke-width:1.4"></rect><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3" style="stroke:currentColor; stroke-width:1.2"></path></svg>BLUEPRINT</a>
+        ${HAS_CIRCUIT ? `<a href="/blueprint?repo=${encodeURIComponent(REPO_ID)}" title="flip to the blueprint: how ${esc(REPO)} is wired, block by block - click a block to go inside" style="flex:1; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 10px; background:oklch(0.16 0.012 70); color:oklch(0.74 0.09 230); text-decoration:none; border-left:1px solid oklch(0.32 0.012 70)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" style="stroke:currentColor; stroke-width:1.4"></rect><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3" style="stroke:currentColor; stroke-width:1.2"></path></svg>BLUEPRINT</a>` : ""}
+        ${HAS_HIVE ? `<a href="/hive?repo=${encodeURIComponent(REPO_ID)}" title="the hive: every device that uses ${esc(REPO)}, one row each - version, displays, last seen" style="flex:1; display:flex; align-items:center; justify-content:center; gap:7px; padding:5px 10px; background:oklch(0.16 0.012 70); color:oklch(0.74 0.09 230); text-decoration:none; border-left:1px solid oklch(0.32 0.012 70)"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M8 1.5l5.6 3.25v6.5L8 14.5l-5.6-3.25v-6.5z" style="stroke:currentColor; stroke-width:1.4"></path></svg>HIVE</a>` : ""}
       </div>`
           : ""
       }
