@@ -220,6 +220,19 @@ const MANIFEST = {
       return r.launchers > 0 && r.offenders.length === 0 && r.deposited === 0 && beltUntouched(root);
     },
   },
+  // Its subject is a product's book of devices in that product's database, and
+  // "current" read off the network - neither exists for the fixture. So it is
+  // proved on its own: every judgement (behind, went quiet, laptop panel, never
+  // checked in, unreadable release feed, Store copy) on fixed instants, then the
+  // run itself on throwaway repos with the book read from a file - not
+  // applicable, REFUSED while git does not ignore the output, --dry writing
+  // nothing, the written file, and exit 2 with no key. No network, no database.
+  "hive-book.cjs": {
+    args: ["--self-test"],
+    exit: 0,
+    why: "every judgement of a device on fixed instants, and the run's own refusals on throwaway repos - the answer is a property of the code, not of any church's computer",
+    expect: (out) => out.includes("hive-book self-test: all passed"),
+  },
   "checkout-current.cjs": { args: ["--dry"], exit: 1, why: "the fixture is not a git checkout, and a machine that moves checkouts must say it cannot rather than report one current. --dry writes nothing either way; its moves and refusals are proven on a scratch repo with an origin (Telechurch shelf T314)" },
   "day-mode.cjs": { args: [], exit: 0, why: "library - what each board colour becomes in daylight, and the script that picks the mode from the sun" },
   "intake-worker.cjs": { args: ["--dry", "--json"], exit: 0, why: "drains the watcher's ready-list. --dry because --json alone still writes a report and would still dispatch if a fixture ever carried an auto mode file; the fixture has no ready-list, so it reports the list ABSENT and exits 0 - an empty morning is healthy" },

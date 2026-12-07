@@ -490,6 +490,47 @@ const server = http
     // reader that hangs or throws costs this page and not the board. Kept for
     // two minutes so flipping back and forth does not reread 1,200 files;
     // ?fresh=1 rereads. /blueprint.json returns the same map for checks.
+    // THE HIVE. Operator, 2026-12-06: "we can even setup a screen on the script
+    // factory to keep track of all the devices in the hive" (Telechurch
+    // PLAN-TELECHURCH-HIVE-001 step 2). One row per device that uses the
+    // product: church, kind, version against the current one, displays, last
+    // seen, last error. This route only READS: the rows are whatever
+    // machines/hive-book.cjs last wrote to the repo's own hive.json from the
+    // product's book of devices. /hive.json returns the same file for checks
+    // and for the page's own "has anything changed" poll. The file holds
+    // other people's devices, so it is served to this machine's own browser
+    // (the server listens on 127.0.0.1 only) and is never copied anywhere.
+    if (P === "/hive" || P === "/hive.json") {
+      if (!R) {
+        res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+        res.end("no such repo in the ecosystem map");
+        return;
+      }
+      const hiveFile = path.join(R.ctx, "hive.json");
+      const declared = fs.existsSync(path.join(R.root, "tools/factory/hive.source.json"));
+      let hive = null;
+      let error = null;
+      if (!declared) error = `${R.name} keeps no book of devices (tools/factory/hive.source.json), so there is no hive to draw.`;
+      else if (fs.existsSync(hiveFile)) {
+        try {
+          hive = JSON.parse(fs.readFileSync(hiveFile, "utf8").replace(BOM_RE, ""));
+        } catch (e) {
+          error = "the station's last reading does not parse: " + e.message;
+        }
+      }
+      if (P === "/hive.json") {
+        res.writeHead(hive ? 200 : error ? 503 : 404, { "content-type": "application/json", "cache-control": "no-store" });
+        res.end(JSON.stringify(hive || { error: error || "the station has not run yet" }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "x-living-factory": "hive", "x-board-version": OWN_VERSION });
+      // Loaded fresh each time, like the blueprint page: a change to how the
+      // page draws shows on the next open, without restarting the server.
+      const hiveModule = require.resolve("./hive-page.cjs");
+      delete require.cache[hiveModule];
+      res.end(require(hiveModule).renderHivePage({ repoId: R.id, repoName: R.name, hive, error, hasBlueprint: fs.existsSync(path.join(R.root, "tools/factory/circuit-build.cjs")) }));
+      return;
+    }
     if (P === "/blueprint" || P === "/blueprint.json") {
       if (!R) {
         res.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
@@ -527,7 +568,7 @@ const server = http
       // open, without restarting the server that every board depends on.
       const pageModule = require.resolve("./blueprint-page.cjs");
       delete require.cache[pageModule];
-      res.end(require(pageModule).renderBlueprintPage({ repoId: R.id, repoName: R.name, circuit, error }));
+      res.end(require(pageModule).renderBlueprintPage({ repoId: R.id, repoName: R.name, circuit, error, hasHive: fs.existsSync(path.join(R.root, "tools/factory/hive.source.json")) }));
       return;
     }
     if (P === "/" && /(?:^|&)repo=__all(?:&|$)/.test(String(req.url || "").split("?")[1] || "")) {

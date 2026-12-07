@@ -24,10 +24,13 @@ const esc = (s) =>
 
 const MONO = "'JetBrains Mono',ui-monospace,monospace";
 
-function toggle(repoId, repoName) {
-  return `<div class="mode" role="group" aria-label="board mode">
+function toggle(repoId, repoName, hasHive) {
+  // A third half for a repo that keeps a book of its devices (the Hive page
+  // draws the same switch with HIVE lit). Wider, so three words fit.
+  return `<div class="mode" role="group" aria-label="board mode"${hasHive ? ' style="max-width:360px"' : ""}>
     <a href="/?repo=${encodeURIComponent(repoId)}" title="flip back to the factory board for ${esc(repoName)}"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><path d="M1 13h14M2 13V7l4 2V7l4 2V4h4v9" style="stroke:currentColor;stroke-width:1.4"></path></svg>FACTORY</a>
     <span class="on" aria-current="page"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" aria-hidden="true"><rect x="4" y="4" width="8" height="8" rx="1" style="stroke:currentColor;stroke-width:1.4"></rect><path d="M6 1v3M10 1v3M6 12v3M10 12v3M1 6h3M1 10h3M12 6h3M12 10h3" style="stroke:currentColor;stroke-width:1.2"></path></svg>BLUEPRINT</span>
+    ${hasHive ? `<a href="/hive?repo=${encodeURIComponent(repoId)}" title="the hive: every device that uses ${esc(repoName)}, one row each" style="border-right:0;border-left:1px solid var(--line)">HIVE</a>` : ""}
   </div>`;
 }
 
@@ -157,7 +160,7 @@ function renderBlueprintPage(opts) {
   <div class="who">
     <span class="eyebrow">LIVING FACTORY &middot; BLUEPRINT</span>
     <span class="repo">${esc(repoName)}</span>
-    ${toggle(repoId, repoName)}
+    ${toggle(repoId, repoName, !!opts.hasHive)}
   </div>
   <div class="how" id="how"></div>
 </header>
