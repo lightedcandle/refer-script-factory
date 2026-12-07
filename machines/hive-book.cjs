@@ -107,9 +107,112 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// ---------------------------------------------------------------------------
+// reading - NOTHING IN THE BOOK IS TRUSTED
+//
+// The website's door rebuilds a card from known fields, but that is the door's
+// promise, not the book's: the database function behind it can be called
+// directly with the public key by anyone who holds an enrolled computer's
+// secret, and the database checks only "an object under 8 KB". So a card is a
+// stranger's text until it has passed through readCard, and a device through
+// readDevice. The rule for every field: it is the type this machine expects,
+// or it is the safe default. Nothing is converted with String(): a value that
+// is not already text is not made into text, it is dropped.
+//
+// Found by review on 2026-12-06: a display's width holding markup reached the
+// board's page as markup. And by the test written for it: a null in a card's
+// display list stopped this machine, which would have stopped the Hive screen
+// for every church at once.
+// ---------------------------------------------------------------------------
+
+const isObj = (v) => !!v && typeof v === "object" && !Array.isArray(v);
+// Control characters, built from their numbers so no literal one sits in this file.
+const CTRL_RE = new RegExp("[" + String.fromCharCode(0) + "-" + String.fromCharCode(31) + String.fromCharCode(127) + "]", "g");
+/** Text, or nothing. Cut to `max`, control characters out. */
+const text = (v, max) => {
+  if (typeof v !== "string") return null;
+  const s = v.replace(CTRL_RE, " ").trim().slice(0, max);
+  return s || null;
+};
+/** A whole number in a range, or nothing. */
+const whole = (v, min, max) => (typeof v === "number" && Number.isInteger(v) && v >= min && v <= max ? v : null);
+/** A display's width or height in pixels: a real number a screen can have, else 0. */
+const pixels = (v) => (typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100000 ? Math.trunc(v) : 0);
+/** A moment, as one fixed spelling, or nothing. */
+const moment = (v) => {
+  if (typeof v !== "string" || v.length > 40) return null;
+  const t = Date.parse(v);
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+};
+/** A version as a release names it: letters, digits, dots, plus and minus. */
+const VERSION_RE = /^[0-9A-Za-z.+-]{1,32}$/;
+const version = (v) => (typeof v === "string" && VERSION_RE.test(v) ? v : null);
+const KINDS = ["computer", "stick", "screen", "phone", "node"];
+/** The door's own words for why a card was sent (functions/api/companion-check-in.ts). */
+const REASONS = ["start", "displays", "screen", "update", "error", "online", "still-here"];
+
+/** A card as the book holds it -> a card this machine can use, or null if it is not a card. */
+function readCard(raw) {
+  if (!isObj(raw)) return null;
+  const displays = (Array.isArray(raw.displays) ? raw.displays : [])
+    .filter(isObj)
+    .slice(0, 8)
+    .map((d, i) => ({
+      index: whole(d.index, 0, 63) ?? i,
+      label: text(d.label, 80) || "",
+      width: pixels(d.width),
+      height: pixels(d.height),
+      primary: d.primary === true,
+      internal: d.internal === true,
+    }));
+  const s = isObj(raw.screen) ? raw.screen : {};
+  const open = s.open === true;
+  const u = isObj(raw.update) ? raw.update : {};
+  const waiting = u.waiting === true;
+  const e = isObj(raw.error) ? raw.error : {};
+  const errorText = text(e.text, 300);
+  return {
+    program: version(raw.program),
+    channel: raw.channel === "store" ? "store" : "direct",
+    os: text(raw.os, 120),
+    name: text(raw.name, 120),
+    displays,
+    screen: {
+      open,
+      display: open ? whole(s.display, 0, 63) : null,
+      label: open ? text(s.label, 80) : null,
+      internal: open && typeof s.internal === "boolean" ? s.internal : null,
+      fullScreen: open && s.fullScreen === true,
+    },
+    update: { waiting, version: waiting ? version(u.version) : null },
+    error: errorText ? { text: errorText, at: moment(e.at) } : null,
+  };
+}
+
+/** A device as the book holds it -> one this machine can judge, or null if it is not a device. */
+function readDevice(raw) {
+  if (!isObj(raw)) return null;
+  return {
+    id: text(raw.id, 64),
+    church: text(raw.church, 120) || "(no church)",
+    kind: KINDS.includes(raw.kind) ? raw.kind : "device",
+    label: text(raw.label, 120),
+    screen: text(raw.screen, 120),
+    card: readCard(raw.card),
+    card_at: moment(raw.card_at),
+    checked_in_at: moment(raw.checked_in_at),
+    asked_at: moment(raw.asked_at),
+    enrolled_at: moment(raw.enrolled_at),
+    history: (Array.isArray(raw.history) ? raw.history : [])
+      .filter(isObj)
+      .slice(0, 50)
+      .map((h) => ({ at: moment(h.at), reason: REASONS.includes(h.reason) ? h.reason : null, card: readCard(h.card) })),
+  };
+}
+
 // A display with no name of its own (a Mac mini's monitor says "") is called by
 // its place - "display 1" - so two unnamed ones can still be told apart.
-const displayName = (d) => (d && d.internal ? "built-in panel" : (d && d.label) || (d && Number.isInteger(d.index) ? `display ${d.index + 1}` : "display"));
+const displayName = (d) => (d && d.internal === true ? "built-in panel" : (d && typeof d.label === "string" && d.label) || (d && Number.isInteger(d.index) ? `display ${d.index + 1}` : "display"));
 
 /**
  * One device of the book -> one row of the Hive screen.
@@ -118,17 +221,21 @@ const displayName = (d) => (d && d.internal ? "built-in panel" : (d && d.label) 
  *   opts     { now, silentAfterMs, silentUntilMs }
  */
 function judgeDevice(device, current, opts) {
-  const d = device || {};
-  const card = d.card && typeof d.card === "object" ? d.card : null;
+  // Read first: from here down every field is the type its name says, or its
+  // safe default (readDevice, readCard). Reading twice changes nothing.
+  const d = readDevice(device) || readDevice({});
+  const card = d.card;
   const now = opts.now;
   const reds = [];
   const notes = [];
 
   // ---- version, against what the product itself publishes
-  const have = card ? card.program || null : null;
-  const want = current && current.program && current.program.ok ? current.program.version : null;
+  const have = card ? card.program : null;
+  const want = current && current.program && current.program.ok === true ? version(current.program.version) : null;
   let versionState = "unknown";
-  if (!card) versionState = "never";
+  // "never" is "no version to show": no card yet, or a card whose version is
+  // not a version. The page says "not reported" for both.
+  if (!card || !have) versionState = "never";
   else if (card.channel === "store") versionState = "store";
   else if (have && want) {
     const c = compareVersions(have, want);
@@ -137,11 +244,12 @@ function judgeDevice(device, current, opts) {
   if (versionState === "behind") reds.push(`behind: runs ${have}, current is ${want}`);
   if (versionState === "store") notes.push("Microsoft Store copy: the Store keeps it current");
   if (versionState === "ahead") notes.push(`runs ${have}, newer than the released ${want}`);
-  if (versionState === "unknown" && card) notes.push("the current release could not be read, so this version is not judged");
+  if (versionState === "unknown") notes.push("the current release could not be read, so this version is not judged");
+  if (card && !have) notes.push("its card gives no version this screen can read");
 
   // ---- displays, and where the church screen is
-  const displays = card && Array.isArray(card.displays) ? card.displays : [];
-  const scr = card && card.screen && typeof card.screen === "object" ? card.screen : null;
+  const displays = card ? card.displays : [];
+  const scr = card ? card.screen : null;
   const showing = !!(scr && scr.open === true);
   // One fact, read once: the display the card names, as its own display list
   // describes it. The card's own word for it is the fallback only when the
@@ -172,30 +280,31 @@ function judgeDevice(device, current, opts) {
   if (presence === "quiet") reds.push("went quiet while its screen was showing");
   if (presence === "never") notes.push("has not checked in yet: its program is from before the check-in");
 
-  const history = (Array.isArray(d.history) ? d.history : []).map((h) => {
-    const hc = h && h.card && typeof h.card === "object" ? h.card : {};
-    const hd = Array.isArray(hc.displays) ? hc.displays : [];
-    const hs = hc.screen && hc.screen.open ? displayName(hd.find((x) => x.index === hc.screen.display) || { internal: hc.screen.internal, label: hc.screen.label }) : null;
+  // d.history is already read (readDevice): each line's card is a clean card or null.
+  const history = d.history.map((h) => {
+    const hc = h.card;
+    const hd = hc ? hc.displays : [];
+    const hs = hc && hc.screen.open ? displayName(hd.find((x) => x.index === hc.screen.display) || { internal: hc.screen.internal, label: hc.screen.label }) : null;
     return {
-      at: h.at || null,
-      reason: h.reason || null,
-      program: hc.program || null,
+      at: h.at,
+      reason: h.reason,
+      program: hc ? hc.program : null,
       displays: hd.map(displayName),
       screenOn: hs,
-      error: hc.error && hc.error.text ? hc.error.text : null,
+      error: hc && hc.error ? hc.error.text : null,
     };
   });
 
   return {
-    id: d.id || null,
-    church: d.church || "(no church)",
-    kind: d.kind || "computer",
+    id: d.id,
+    church: d.church,
+    kind: d.kind,
     name: (card && card.name) || d.label || "(unnamed)",
-    screenName: d.screen || null,
-    os: card ? card.os || null : null,
+    screenName: d.screen,
+    os: card ? card.os : null,
     version: { have, current: want, state: versionState },
-    update: card && card.update && card.update.waiting ? { waiting: true, version: card.update.version || null } : { waiting: false, version: null },
-    displays: displays.map((x) => ({ name: displayName(x), width: x.width || 0, height: x.height || 0, primary: !!x.primary, internal: !!x.internal })),
+    update: card && card.update.waiting ? { waiting: true, version: card.update.version } : { waiting: false, version: null },
+    displays: displays.map((x) => ({ name: displayName(x), width: x.width, height: x.height, primary: x.primary, internal: x.internal })),
     screenOn,
     fullScreen: showing ? scr.fullScreen === true : null,
     presence,
@@ -212,7 +321,8 @@ function judgeDevice(device, current, opts) {
 
 /** The whole board file from a book and what is current. */
 function judgeBook(book, current, opts) {
-  const devices = (Array.isArray(book) ? book : []).map((d) => judgeDevice(d, current, opts));
+  // A row of the book that is not a device (a string, a null) is not judged at all.
+  const devices = (Array.isArray(book) ? book : []).filter(isObj).map((d) => judgeDevice(d, current, opts));
   // Trouble first, then by church, then by name: the row he is looking for is at the top.
   devices.sort((a, b) => Number(b.red) - Number(a.red) || a.church.localeCompare(b.church) || a.name.localeCompare(b.name));
   return {
@@ -232,7 +342,7 @@ function versionFromYaml(text) {
   return m ? m[1] : null;
 }
 
-module.exports = { compareVersions, judgeDevice, judgeBook, versionFromYaml, durMs };
+module.exports = { compareVersions, readCard, readDevice, judgeDevice, judgeBook, versionFromYaml, durMs };
 
 // ---------------------------------------------------------------------------
 // self-test
@@ -362,6 +472,164 @@ function selfTest() {
   assert.deepStrictEqual(b.counts, { devices: 3, churches: 3, red: 1, neverCheckedIn: 1 });
   assert.deepStrictEqual(judgeBook(null, current, opts).counts, { devices: 0, churches: 0, red: 0, neverCheckedIn: 0 });
 
+  // ---- A HOSTILE CARD (review finding, 2026-12-06). The website's door cleans
+  // a card, but the database function behind it can be called directly with
+  // the public key by anyone holding an enrolled computer's secret, and the
+  // database only checks "an object under 8 KB". So the door's cleaning is not
+  // a guarantee here: every field of a card is a stranger's until this machine
+  // has made it the type it expects, and the page escapes what it is given
+  // whatever this machine did. A card with markup in a display's width ran on
+  // the board before this test existed.
+  {
+    const { renderHivePage } = require("../engine/hive-page.cjs");
+    const IMG = (n) => `<img src=x onerror=alert(${n})>`;
+    const TAG = (n) => `"><script>alert(${n})</script>`;
+    const ATTR = (n) => `' onmouseover='alert(${n})`;
+    const allHostile = () => ({
+      v: IMG(1),
+      program: IMG(2),
+      channel: TAG(3),
+      os: TAG(4),
+      name: IMG(5),
+      displays: [
+        { index: IMG(6), label: TAG(7), width: IMG(8), height: IMG(9), x: IMG(10), y: IMG(11), primary: IMG(12), internal: IMG(13) },
+        { index: 1, label: ATTR(14), width: TAG(15), height: ATTR(16), primary: "yes", internal: 0 },
+        IMG(17),
+        null,
+        7,
+      ],
+      screen: { open: true, display: IMG(18), label: IMG(19), internal: IMG(20), fullScreen: IMG(21) },
+      update: { waiting: true, version: IMG(22) },
+      error: { text: TAG(23), at: IMG(24) },
+    });
+    const hostile = [
+      // Every field a string of markup.
+      {
+        id: IMG(25),
+        church: IMG(26),
+        kind: IMG(27),
+        label: IMG(28),
+        screen: TAG(29),
+        card: allHostile(),
+        card_at: IMG(30),
+        checked_in_at: new Date(now - 5 * MS.m).toISOString(),
+        asked_at: IMG(31),
+        enrolled_at: IMG(32),
+        history: [{ at: IMG(33), reason: IMG(34), card: allHostile() }, { at: "2026-12-06T15:33:00.000Z", reason: ATTR(35), card: { ...allHostile(), program: "1.17.2" } }, IMG(36), null],
+      },
+      // The right keys holding the wrong kinds of thing.
+      {
+        id: "wrong-kinds",
+        church: { toString: IMG(37) },
+        kind: ["computer"],
+        label: 42,
+        screen: { name: IMG(38) },
+        card: { program: { v: IMG(39) }, os: [IMG(40)], name: 7, displays: IMG(41), screen: [IMG(42)], update: IMG(43), error: IMG(44), channel: 1 },
+        card_at: 12,
+        checked_in_at: { at: IMG(45) },
+        enrolled_at: [],
+        history: IMG(46),
+      },
+      // A width that is a number, but not one a screen can have.
+      { id: "odd-numbers", church: "Odd", kind: "computer", card: { program: "1.17.3", displays: [{ index: -3, label: "TV", width: 1e99, height: -5, primary: 1, internal: "true" }, { index: 2.5, width: 1920.7, height: "1080" }], screen: { open: "true", display: 0 } }, checked_in_at: new Date(now).toISOString(), history: [] },
+      // Not a card at all.
+      { id: "array-card", church: "Arr", kind: "computer", card: [IMG(47)], history: [] },
+      { id: "string-card", church: "Str", kind: "computer", card: IMG(48), history: [] },
+      IMG(49),
+      null,
+    ];
+    const wrong = [];
+    const unsafe = (html, where) => {
+      if (/<img/i.test(html)) wrong.push(`${where}: an <img> reached the page`);
+      const scripts = (html.match(/<script/gi) || []).length;
+      if (scripts !== 1) wrong.push(`${where}: ${scripts} <script> tags on the page, its own is 1`);
+      if (html.includes(`"><script>`)) wrong.push(`${where}: a quote-breaking tag reached the page`);
+      if (html.includes(`' onmouseover='`)) wrong.push(`${where}: an attribute-breaking quote reached the page`);
+    };
+
+    // (a) through the machine, as the board file is really made: judged, written as JSON, read back, drawn.
+    let judged = null;
+    let html = "";
+    try {
+      judged = JSON.parse(JSON.stringify(judgeBook(hostile, current, opts)));
+      html = renderHivePage({ repoId: "telechurch", repoName: "Telechurch", now, hive: { at: new Date(now).toISOString(), ready: true, current, silentAfter: "45m", silentUntil: "6h", source: "a proof", ...judged } });
+    } catch (e) {
+      wrong.push(`a hostile card took the machine or the page down: ${e && e.message}`);
+    }
+    if (judged) {
+      unsafe(html, "judged book");
+      for (const row of judged.devices) {
+        for (const key of ["church", "kind", "name"]) if (typeof row[key] !== "string") wrong.push(`${row.id}: ${key} is not text`);
+        for (const key of ["os", "screenName", "screenOn", "seenAt", "changedAt", "enrolledAt"]) if (row[key] !== null && typeof row[key] !== "string") wrong.push(`${row.id}: ${key} is neither text nor empty`);
+        if (row.version.have !== null && !/^[0-9A-Za-z.+-]{1,32}$/.test(row.version.have)) wrong.push(`${row.id}: version is not a version`);
+        for (const x of row.displays) {
+          if (typeof x.name !== "string") wrong.push(`${row.id}: a display's name is not text`);
+          for (const key of ["width", "height"]) if (!Number.isInteger(x[key]) || x[key] < 0 || x[key] > 100000) wrong.push(`${row.id}: a display's ${key} is ${JSON.stringify(x[key])}, not a size`);
+          for (const key of ["primary", "internal"]) if (typeof x[key] !== "boolean") wrong.push(`${row.id}: a display's ${key} is not yes or no`);
+        }
+        if (typeof row.update.waiting !== "boolean") wrong.push(`${row.id}: update.waiting is not yes or no`);
+        if (row.error && typeof row.error.text !== "string") wrong.push(`${row.id}: the error is not text`);
+        for (const h of row.history) {
+          if (typeof h.reason !== "string" && h.reason !== null) wrong.push(`${row.id}: a history reason is not text`);
+          if (!Array.isArray(h.displays) || h.displays.some((n) => typeof n !== "string")) wrong.push(`${row.id}: a history line's displays are not names`);
+        }
+      }
+    }
+
+    // (b) straight into the page, as if the board file itself had been tampered with:
+    // the page escapes what it is given, whatever wrote the file.
+    try {
+      const raw = renderHivePage({
+        repoId: `a'b</script>${IMG(60)}`,
+        repoName: IMG(61),
+        now,
+        hasBlueprint: true,
+        hive: {
+          at: IMG(62),
+          ready: true,
+          source: IMG(63),
+          silentAfter: IMG(64),
+          silentUntil: TAG(65),
+          current: { program: { ok: true, version: IMG(66) }, web: { ok: false, error: TAG(67), appVersion: IMG(68), buildStamp: IMG(69) } },
+          counts: { devices: IMG(70), churches: IMG(71), red: IMG(72) },
+          devices: [
+            {
+              id: IMG(73),
+              church: IMG(74),
+              kind: "constructor",
+              name: TAG(75),
+              os: IMG(76),
+              version: { have: IMG(77), current: IMG(78), state: "behind" },
+              update: { waiting: true, version: IMG(79) },
+              displays: [{ name: IMG(80), width: IMG(81), height: IMG(82) }],
+              screenOn: IMG(83),
+              screenName: IMG(84),
+              presence: "constructor",
+              seenAt: IMG(85),
+              changedAt: IMG(86),
+              enrolledAt: IMG(87),
+              error: { text: TAG(88), at: IMG(89) },
+              reds: [IMG(90)],
+              notes: [TAG(91)],
+              red: IMG(92),
+              history: [{ at: IMG(93), reason: "update", program: IMG(94), displays: [IMG(95)], screenOn: IMG(96), error: IMG(97) }, { at: IMG(98), reason: "__proto__", program: IMG(99), displays: IMG(100), screenOn: null, error: null }],
+            },
+            { church: "wrong kinds", displays: IMG(101), history: IMG(102), reds: IMG(103), notes: 7, version: IMG(104), update: IMG(105), error: IMG(106) },
+            // Valid JSON that String() cannot print: it must come out as nothing, not as a crash.
+            { church: { toString: IMG(108) }, name: { toString: IMG(109) }, os: { valueOf: IMG(110) }, displays: [{ name: { toString: IMG(111) }, width: 1920, height: 1080 }] },
+            IMG(107),
+            null,
+          ],
+        },
+      });
+      unsafe(raw, "tampered board file");
+      if (/native code/.test(raw)) wrong.push("tampered board file: a word like 'constructor' was looked up as a label and printed a function");
+    } catch (e) {
+      wrong.push(`a tampered board file took the page down: ${e && e.message}`);
+    }
+    assert.deepStrictEqual(wrong, [], "a hostile card must reach the page as harmless text");
+  }
+
   // ---- the run itself, on throwaway repos: no network, no database.
   const os = require("os");
   const run = (cwd, args) => spawnSync(process.execPath, [__filename, ...args], { cwd, encoding: "utf8", windowsHide: true });
@@ -478,9 +746,10 @@ async function readCurrent(decl, ms) {
   out.program.url = program || null;
   if (web) {
     try {
+      // A file fetched from the web is read like the book: text, or nothing.
       const j = JSON.parse(await fetchText(web, ms));
-      out.web.appVersion = j.appVersion ? String(j.appVersion) : null;
-      out.web.buildStamp = j.buildStamp ? String(j.buildStamp) : null;
+      out.web.appVersion = isObj(j) ? text(j.appVersion, 40) : null;
+      out.web.buildStamp = isObj(j) ? text(j.buildStamp, 60) : null;
       out.web.ok = !!(out.web.appVersion || out.web.buildStamp);
       if (!out.web.ok) out.web.error = "the version file names no build";
     } catch (e) {
