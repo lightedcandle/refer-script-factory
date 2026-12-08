@@ -107,4 +107,79 @@ function readScheduleState(ctxDir) {
   return { triggers: {}, updatedAt: null, from: null };
 }
 
-module.exports = { discoverTriggers, readScheduleState, SUFFIXES, STATE_FILES };
+// ---- WHAT A TRIGGER PROMISES THE BELT ---------------------------------------
+//
+// pulse-check and autonomy-check both ask "is the belt still being written to?"
+// and judged it against EVERY declared trigger. That is only a fair question of
+// a trigger that writes on every run. Most of the universal machines never
+// write to the belt at all, and the rest write only when they find something
+// wrong - so in a quiet repo, a belt with nothing new on it is the healthy
+// answer, not a stalled one.
+//
+// Measured 2026-12-05, on the Mac: e2e-bridge, refer.os, jamaicaeats and
+// MediaLab declare only universal machines, have never had a deposit, and the
+// pulse called each of them FAULT "never deposited to" every hour; the factory
+// itself had one deposit, from 2026-10-10, and read "1357h ago". That fault
+// set the schedule's exit code on alternate ticks and held two autonomy
+// conditions shut - all over silence that meant nothing was wrong. It had been
+// on the register since 2026-09-15 ("left honest, not hidden").
+//
+// So each trigger has a promise:
+//   every-run   a run that deposits nothing is itself the fault. Its silence
+//               is judged against its interval, as before.
+//   on-finding  writes only when it finds something. Silence is not news.
+//   never       does not write to the belt at all.
+// A declaration may state it (`"deposits": "on-finding"`). Otherwise a
+// universal machine's promise comes from the table below, and ANYTHING ELSE
+// IS TREATED AS every-run - an unknown still counts as expected, so a repo's
+// own station is held to its interval exactly as it was.
+//
+// What replaces the silence test where nothing promises a deposit is the other
+// half of liveness: every trigger RAN inside its own interval (lateTriggers).
+// A repo whose triggers run and find nothing is quiet; one whose triggers stop
+// is late. That keeps "silence is not health" - it just asks the silence that
+// can actually speak.
+const PROMISES = ["every-run", "on-finding", "never"];
+const MACHINE_PROMISE = {
+  "pulse-check": "never", // writes pulse.json, never the belt (see its header)
+  "autonomy-check": "never", // writes autonomy.json
+  "build-tracker": "never", // writes the board
+  "session-belt": "never", // writes sessions.json
+  manager: "on-finding", // a card only when the board shows something unacted-on
+  watcher: "on-finding", // an annotation only when a verdict moved
+  "checkout-current": "on-finding", // a card only when it refuses
+  "intake-worker": "on-finding", // a record only when it dispatches
+};
+
+/** "every-run" | "on-finding" | "never" for one discovered trigger. */
+function depositPromise(t) {
+  if (t && PROMISES.includes(t.deposits)) return t.deposits;
+  if (t && t.external) return "never"; // the tick itself writes the pulse card, not the belt
+  const m = /^factory:([\w.-]+)$/.exec(String((t && t.run) || ""));
+  if (m && MACHINE_PROMISE[m[1]]) return MACHINE_PROMISE[m[1]];
+  return "every-run";
+}
+
+/**
+ * Triggers that have not run inside twice their declared interval, read from
+ * the schedule state. One definition, used by autonomy-check condition 1 and by
+ * pulse-check where nothing promises a deposit.
+ */
+function lateTriggers(triggers, scheduleTriggers, now = Date.now()) {
+  const durMs = (spec) => {
+    const m = String(spec || "").match(/^(\d+(?:\.\d+)?)\s*([smhd])$/i);
+    return m ? Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2].toLowerCase()] : null;
+  };
+  return triggers
+    .map((s) => {
+      const st = (scheduleTriggers || {})[s.id] || {};
+      const every = durMs(s.every);
+      if (!every) return { id: s.id, bad: true, note: "no readable interval" };
+      if (!st.lastRunAt) return { id: s.id, bad: true, note: "never run" };
+      const over = now - st.lastRunAt > every * 2;
+      return { id: s.id, bad: over, note: over ? `last run ${Math.round((now - st.lastRunAt) / 36e5)}h ago, every ${s.every}` : null };
+    })
+    .filter((x) => x.bad);
+}
+
+module.exports = { discoverTriggers, readScheduleState, depositPromise, lateTriggers, MACHINE_PROMISE, SUFFIXES, STATE_FILES };

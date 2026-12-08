@@ -72,8 +72,12 @@ const durMs = (spec) => {
 
 // Discovery via triggers.cjs, so the declaration suffix exists in one place.
 // An unreadable declaration is the schedule's problem to report, not this one's.
-const { discoverTriggers } = require("./triggers.cjs");
+const { discoverTriggers, readScheduleState, depositPromise, lateTriggers } = require("./triggers.cjs");
 const stations = discoverTriggers(ROOT);
+// Only a trigger that promises a deposit on every run can be late to the belt.
+// See depositPromise in triggers.cjs for why, and for what replaces the test
+// where no trigger here makes that promise.
+const depositing = stations.filter((s) => depositPromise(s) === "every-run");
 
 // ---- read the belt ----------------------------------------------------------
 
@@ -117,7 +121,10 @@ const stamps = good.map(parseRun).filter(Boolean);
 const last = stamps.length ? Math.max(...stamps) : null;
 const ageHours = last === null ? null : (now - last) / HOUR;
 
-const slowest = stations
+// The comment above always said "depositing"; until 2026-12-07 the code took the
+// slowest of ALL triggers, so a repo of checks that never write was judged on
+// how often its slowest check ran.
+const slowest = depositing
   .map((s) => ({ id: s.id, ms: durMs(s.every) }))
   .filter((s) => s.ms)
   .sort((a, b) => b.ms - a.ms)[0];
@@ -133,8 +140,17 @@ const beltReport = {
   lastDepositAt: last ? new Date(last).toISOString() : null,
   ageHours: ageHours === null ? null : Number(ageHours.toFixed(1)),
   neverDeposited: last === null,
-  overdue: ageHours !== null && ageHours > dueAfter,
+  overdue: depositing.length > 0 && ageHours !== null && ageHours > dueAfter,
+  // Which triggers this repo holds to a deposit on every run. Empty means the
+  // belt's silence is not judged at all - the triggers' own runs are.
+  expectedFrom: depositing.map((s) => s.id),
 };
+
+// Where nothing promises a deposit, liveness is read from the schedule: every
+// trigger ran inside twice its interval. An unknown (never run, no interval)
+// counts as late, as everywhere in this factory.
+const late = depositing.length ? [] : lateTriggers(stations, readScheduleState(CTX).triggers, now);
+beltReport.late = late.map((l) => `${l.id}: ${l.note}`);
 
 // ---- leaks: the belt's own invariant ----------------------------------------
 //
@@ -161,7 +177,8 @@ const open = good.filter((r) => /^(contract:|seer$|operator$)/.test(String(r.tri
 const terminal = good.length - open - leaks.length;
 
 const faults = [
-  ...(beltReport.neverDeposited && stations.length ? ["the belt has never been deposited to"] : []),
+  ...(beltReport.neverDeposited && depositing.length ? ["the belt has never been deposited to"] : []),
+  ...(late.length ? [`nothing here deposits on every run, and ${late.length} trigger(s) have not run in time: ${beltReport.late.join("; ")}`] : []),
   ...(beltReport.overdue
     ? [`last deposit ${beltReport.ageHours}h ago, overdue past ${dueAfter.toFixed(1)}h (slowest station: ${beltReport.slowestStation})`]
     : []),
@@ -189,7 +206,9 @@ if (JSON_OUT) {
   console.log(`  belt: ${good.length} records  |  ${open} open  |  ${terminal} terminal  |  ${leaks.length} leaks`);
   console.log(
     `  freshness: last deposit ${beltReport.ageHours === null ? "never" : beltReport.ageHours + "h ago"}` +
-      `  (expect every ${beltReport.expectEveryHours}h + ${beltReport.graceHours}h grace)${beltReport.overdue ? "   OVERDUE" : ""}`,
+      (depositing.length
+        ? `  (expect every ${beltReport.expectEveryHours}h + ${beltReport.graceHours}h grace)${beltReport.overdue ? "   OVERDUE" : ""}`
+        : `  (nothing here deposits on every run - ${stations.length - late.length} of ${stations.length} triggers ran in time)`),
   );
   if (faults.length) {
     console.error("\n  FAULTS:");

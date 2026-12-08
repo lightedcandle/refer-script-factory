@@ -39,10 +39,6 @@ const readJson = (p, fb) => {
   }
 };
 const MS = { m: 6e4, h: 36e5, d: 864e5 };
-const durMs = (spec) => {
-  const m = String(spec || "").match(/^(\d+(?:\.\d+)?)\s*([smhd])$/i);
-  return m ? Number(m[1]) * { s: 1e3, m: 6e4, h: 36e5, d: 864e5 }[m[2].toLowerCase()] : null;
-};
 const ago = (t) => (!t ? "never" : `${Math.round((Date.now() - t) / MS.h)}h ago`);
 
 // ---- inputs -----------------------------------------------------------------
@@ -64,7 +60,7 @@ const belt = fs.existsSync(path.join(CTX, "findings.jsonl"))
 
 // Discovery and the schedule state both come from triggers.cjs, so the file
 // suffix and the state key exist in one place - see that file for why.
-const { discoverTriggers, readScheduleState } = require("./triggers.cjs");
+const { discoverTriggers, readScheduleState, depositPromise, lateTriggers } = require("./triggers.cjs");
 const { findRestartRecord, ecosystemMapPath } = require("./restart-record.cjs");
 
 const schedule = readScheduleState(CTX);
@@ -90,16 +86,7 @@ const add = (id, name, met, detail, why) => conditions.push({ id, name, met: met
 
 // 1. Every station has run inside its own declared interval.
 {
-  const late = stations
-    .map((s) => {
-      const st = schedule.triggers[s.id] || {};
-      const every = durMs(s.every);
-      if (!every) return { id: s.id, bad: true, note: "no readable interval" };
-      if (!st.lastRunAt) return { id: s.id, bad: true, note: "never run" };
-      const over = now - st.lastRunAt > every * 2;
-      return { id: s.id, bad: over, note: over ? `last run ${ago(st.lastRunAt)}, every ${s.every}` : null };
-    })
-    .filter((x) => x.bad);
+  const late = lateTriggers(stations, schedule.triggers, now);
   add(
     "triggers-current",
     "Every trigger fires on its own schedule",
@@ -225,14 +212,28 @@ const add = (id, name, met, detail, why) => conditions.push({ id, name, met: met
 }
 
 // 7. Deposits are arriving - the cycle actually turns.
+//
+// ONLY WHERE SOMETHING PROMISES A DEPOSIT. In a repo whose triggers all write
+// only on a finding, or never (depositPromise in triggers.cjs), an empty belt is
+// the quiet answer, and for two months this held four quiet repos and the
+// factory itself shut over it. There the cycle turning is read from the
+// triggers' own runs - the same evidence as condition 1, so a stopped schedule
+// still fails here too - and the detail says which reading was used.
 {
   const newest = belt.map(runAt).filter(Boolean).sort((a, b) => b - a)[0] || null;
-  const fresh = newest && now - newest < 36 * MS.h;
+  const promised = stations.filter((s) => depositPromise(s) === "every-run");
+  const late = promised.length ? [] : lateTriggers(stations, schedule.triggers, now);
+  const fresh = promised.length ? newest && now - newest < 36 * MS.h : stations.length > 0 && late.length === 0;
+  const seen = newest ? `newest deposit ${ago(newest)}` : "belt is empty";
   add(
     "cycle-turns",
     "Deposits are still arriving",
     !!fresh,
-    newest ? `newest deposit ${ago(newest)}` : "belt is empty",
+    promised.length
+      ? seen
+      : late.length
+        ? `nothing here deposits on every run, and ${late.length} trigger(s) have not run in time: ${late.map((l) => `${l.id}: ${l.note}`).join("; ")}`
+        : `nothing here deposits on every run; all ${stations.length} triggers ran in time and found nothing to deposit (${seen})`,
     "A factory that stops finding things has either finished or died, and only one of those is good news.",
   );
 }
