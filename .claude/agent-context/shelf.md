@@ -555,12 +555,50 @@ Never both clocks at once.
    `traps-and-fixtures.md`; **here it closes when** `install-schedule.sh` (or the
    next host-move checklist) runs `machines/checkout-current.cjs --root <repo> --dry`
    for every repo on the map and refuses to finish on a refusal.
+   **The factory's own checkout had the same trap**, found 2026-12-07: its
+   `factory-ledger.json` and `findings.jsonl` were staged, so `checkout-current`
+   refused every tick and the checkout sat 2 commits behind (#56 not on disk).
+   Unstaged that evening (`git restore --staged`, content kept on disk);
+   `--dry` then read "would move fdbdc003 -> ee24e166". The refusal cards it
+   deposited meanwhile are the only factory deposits since 2026-10-10.
 4. **Small, recorded so nobody rediscovers them:** on the MSI `E:\e2e-bridge`
    would not move into `E:\_retired-2026-12-06\` (access denied, holder
    unknown) and is still in place; Claude in Chrome for this account is
    installed only in the MSI's Chrome, so browser work "in Chrome" drives the
    MSI; `~/.zprofile` on the Mac was not changed, so tools find Java themselves.
 
-Already on this register and unchanged by the move: the beat's return code is
-any station's fault (`autonomy` now 6/8 on the Mac, `pulse-check` in the
-belt-less repos), so a beat's health is its stamp, not its exit code.
+The beat's return code is still any station's fault, so a beat's health is its
+stamp, not its exit code - but the standing fault that kept it at 1 is closed,
+below.
+
+**Closed 2026-12-07 - "no new work items for eight weeks" was a false alarm.**
+The 2026-12-05 reboot proof read pulse FAULT in five repos ("last deposit
+1357h ago" in this one, "never" in e2e-bridge, refer.os, jamaicaeats, MediaLab)
+as intake gone silent. Nothing had stopped: those repos declare only universal
+machines, which write to the belt never (pulse-check, autonomy-check,
+build-tracker, session-belt) or only on a finding (manager, watcher,
+checkout-current). `pulse-check` judged belt silence against its slowest
+trigger of any kind - its own comment said "depositing" - and `autonomy`
+`cycle-turns` wanted a deposit inside 36h. Fixed in `triggers.cjs`
+(`depositPromise`, `lateTriggers`): only a trigger that promises a deposit on
+every run is held to the belt; where none does, liveness is read from the
+triggers' own runs, so a stopped schedule still faults (proven: 72h-stale copy
+-> FAULT, 3/8). Telechurch is judged exactly as before. Where work does exist it
+was flowing: Telechurch's `intake` ran every 20 min and its belt took 1,340
+deposits in November.
+
+**Also from the 2026-12-05 reboot proof, closed:** "A restart is survivable"
+reading NOT was #53 (`restart-record.cjs`), merged 15 minutes after the proof
+was written; the scheduled run reads it met in every repo since. Run by hand it
+still says "no ecosystem map was found" unless `REFER_ECOSYSTEM_MAP` is set, as
+every launchd job sets it. And `~/dev/_mac/state/factory-reboots.json` not
+existing is correct: it is the ceiling on restarts the factory itself orders
+(`reboot-ledger.cjs`, written only by `host-restart` / `emergency-reboot`
+before they act), not a log of boots; the 8:25 PM restart was a person's.
+
+**On item 1:** the factory's `intake-worker.json` was last written
+2026-09-22T00:35Z, so the factory's own intake trigger stopped that night - the
+night of the dispatcher collision Telechurch's `CLAUDE.md` records - not in
+October. Its incoming had nothing waiting and it ran in Manual, so nothing was
+lost by its absence. Still unexplained who removed it; the closing condition
+stands.
