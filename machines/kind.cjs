@@ -277,10 +277,18 @@ function handleIndex(records) {
   const handleOf = new Map();
   const seq = {};
   for (const r of list) {
+    // ONE COUNT (I6S7, operator 2026-12-10): a card carrying the project's
+    // intake number (I6S7, I21) is shown by that number, the same one the
+    // threads, branches and pull requests carry, instead of a second board
+    // sequence (A1601) that confused the alarm's text. The first card with a
+    // given number keeps it; any later one falls back to the board sequence.
+    // The board sequence still counts the card, so every other card keeps the
+    // handle it already had (A1520 stays A1520).
     const dim = String(r.dimension || "").toLowerCase();
     const letter = /^X\d/.test(String(r.driver || "")) ? "X" : HANDLE_LETTER[dim] || (dim ? dim[0].toUpperCase() : "?");
     seq[letter] = (seq[letter] || 0) + 1;
-    const h = `${letter}${seq[letter]}`;
+    const intake = String(r.intake || "").trim();
+    const h = /^I\d+(?:S\d+)?$/.test(intake) && !byHandle.has(intake) ? intake : `${letter}${seq[letter]}`;
     byHandle.set(h, r);
     handleOf.set(String(r.id), h);
   }
