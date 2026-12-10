@@ -18,6 +18,8 @@ The repo declares **which** machines it runs and **how often**, beside its own m
 }
 ```
 
+An optional `"label"` is the name the board shows instead of the id. Use it when the id is an old code name (Telechurch's `apostle-*` stations are labelled `guide exam`, `guide review`, `guide reality`, because Apostle AI is now the Telechurch Guide). Keep the id itself unchanged: the schedule state, the report folders and every caller are keyed on it.
+
 `factory:<name>` resolves to `<factory root>/machines/<name>.cjs`. Since the engine moved in here (2026-09-14) the root is the directory above `engine/schedule.cjs` — its own — with `REFER_FACTORY_ROOT` kept ahead of it for a second checkout. A factory that cannot be found is reported **as a missing factory**, never as a station that simply failed. Those are different problems with different fixes.
 
 That split is deliberate and it is the same one the station files already make: **the machine is universal, the cadence is local.** A repo that wants the pulse hourly and a repo that wants it daily share the machine and disagree only in their own declaration.
