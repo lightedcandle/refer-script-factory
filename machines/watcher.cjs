@@ -2281,15 +2281,29 @@ function main(lockState) {
 
   const promotedRows = ARM ? byOutcome.PROMOTE.map(row) : [];
   const promotedIds = new Set(promotedRows.map((r) => r.id));
+  // I6 (operator, 2026-12-10: "make sure every intent can be automatically
+  // scheduled, put on the belt, and things can be built"). Oldest-first alone
+  // put 79-day-old factory self-repair ahead of everything he asked for, so the
+  // auto door felt wasteful and was left on Manual for eleven weeks. The order
+  // is now: the person's intents (source "intent") first, ahead of this round's
+  // promotions too; then work accepted within the last week; then older work -
+  // oldest-first inside each tier, so nothing in a tier is starved by newer
+  // arrivals. Older work is not dropped; it waits behind what is current.
+  const WEEK = 7 * MS.d;
+  const isIntent = (r) => String(r.source || "") === "intent";
+  const readyTier = (r) => (isIntent(r) ? 0 : now - (runAt(r) || now) <= WEEK ? 1 : 2);
+  const carried = records
+    .filter((r) => IX.isOpenContract(r) && !promotedIds.has(String(r.id)))
+    // His by law, and never listed for a door to take.
+    .filter((r) => String(r.triggers || "") !== "operator" && r.owner !== "operator" && !r.operatorDecision)
+    .filter((r) => !heldByLive(r.id))
+    .sort((a, b) => readyTier(a) - readyTier(b) || runAt(a) - runAt(b));
+  const intentsFirst = carried.filter(isIntent);
+  const carriedRest = carried.filter((r) => !isIntent(r));
   const readyStanding = [
-    ...promotedRows,
-    ...records
-      .filter((r) => IX.isOpenContract(r) && !promotedIds.has(String(r.id)))
-      // His by law, and never listed for a door to take.
-      .filter((r) => String(r.triggers || "") !== "operator" && r.owner !== "operator" && !r.operatorDecision)
-      .filter((r) => !heldByLive(r.id))
-      .sort((a, b) => runAt(a) - runAt(b))
-      .map((r, i) => carriedRow(r, promotedRows.length + i + 1)),
+    ...intentsFirst.map((r, i) => carriedRow(r, i + 1)),
+    ...promotedRows.map((r, i) => ({ ...r, rank: intentsFirst.length + i + 1 })),
+    ...carriedRest.map((r, i) => carriedRow(r, intentsFirst.length + promotedRows.length + i + 1)),
   ];
 
   const queue = {
