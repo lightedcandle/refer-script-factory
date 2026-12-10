@@ -5299,9 +5299,9 @@ ${D.cycles
       return groups;
     }, [])
     .map(
-      (g) => `  <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:${g.cells.length} 1 min(100%, ${g.cells.length * 60}px); max-width:100%">
+      (g) => `  <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:${g.cells.length} 1 min(100%, ${g.cells.reduce((n, c) => n + (c.policy ? 2 : 1), 0) * 58}px); max-width:100%">
     <span style="font-family:${mono}; font-size:10px; letter-spacing:0.12em; color:oklch(0.52 0.01 80); white-space:nowrap; border-bottom:1px solid oklch(0.26 0.012 70); padding-bottom:2px">EVERY ${esc(g.pace).toUpperCase()}${g.cells.length > 1 ? ` &middot; ${g.cells.length}` : ""}</span>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(54px, 1fr)); gap:5px 6px; min-width:0">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(52px, 1fr)); gap:5px 6px; min-width:0">
 ${g.cells
     .map(
       // The asterisk explained nothing for as long as it existed. It still marks
