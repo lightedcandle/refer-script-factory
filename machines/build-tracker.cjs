@@ -1057,7 +1057,11 @@ const cycles = stationRows
       // would attach the wrong explanation to exactly the row whose whole history
       // is being confused with another. Keyed on the id, which nothing renames.
       id: s.id,
-      name: CYCLE_NAME[s.id] || s.id.replace(/-/g, " "),
+      // A declaration may carry its own "label" for the board when its id is
+      // an old code name the person no longer uses - operator, 2026-12-10 (I12):
+      // "apostle ai ... rename it to guide". The id stays, because the schedule
+      // state, the report folders and every caller are keyed on it.
+      name: CYCLE_NAME[s.id] || (s.decl && typeof s.decl.label === "string" && s.decl.label.trim()) || s.id.replace(/-/g, " "),
       pct: Math.max(2, Math.min(100, (elapsed / interval) * 100)),
       when: inWords(s.dueIn),
       pace: inWords(interval).replace(/^due$/, "now"),
@@ -1111,7 +1115,7 @@ const cycles = stationRows
 
 const loopStrip = stationRows.slice(0, 5).map((s) => ({
   id: s.id,
-  name: s.id.replace(/-/g, " ").replace(/^\w/, (c) => c.toUpperCase()),
+  name: ((s.decl && typeof s.decl.label === "string" && s.decl.label.trim()) || s.id.replace(/-/g, " ")).replace(/^\w/, (c) => c.toUpperCase()),
   when: inWords(s.dueIn),
   due: s.dueIn <= 0,
   last: s.last,
