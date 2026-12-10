@@ -5276,8 +5276,33 @@ ${chipBlock("spirit", "SIGNAL &middot; CLOUDFLARE", 310, D.spirit)}
     </div>
   </div>
 
-  <div class="xopen" data-explain="rail:all" title="click for what the rail is, and what it draws that the scheduler does not hold" style="display:grid; grid-template-columns:repeat(${D.cycles.length}, minmax(0,1fr)); gap:12px; background:oklch(0.175 0.012 70); border:1px solid oklch(0.26 0.012 70); border-radius:6px; padding:11px 14px">
+  <!-- THE RAIL, GROUPED BY PACE - operator, 2026-12-10 (I11): "so many time
+       pulses, it needs better wrapping and responsiveness ... everything is
+       clumped together with the time on the clock ... maybe smaller text
+       wrapped into 2 rows."
+       It was one grid row with a column per rhythm. At 8 rhythms that read; at
+       54 (Telechurch) each cell was 34px wide, so "15m" ran into the next
+       cell's "due" and every name collapsed to two letters and an ellipsis.
+       Now consecutive rhythms that share a pace sit under ONE label for that
+       pace - the order is still shortest first with the pulse held in front,
+       so nothing about position changed meaning - and the pace is printed once
+       per group instead of once per cell, which is where most of the width
+       went. Groups and the cells inside them wrap, so the rail takes as many
+       rows as the screen needs (two at 1920px for 54 rhythms, more on a narrower screen) and never
+       overlaps itself or anything beside it. -->
+  <div class="xopen" data-explain="rail:all" title="click for what the rail is, and what it draws that the scheduler does not hold" style="display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px 16px; background:oklch(0.175 0.012 70); border:1px solid oklch(0.26 0.012 70); border-radius:6px; padding:9px 14px; min-width:0">
 ${D.cycles
+    .reduce((groups, c) => {
+      const g = groups[groups.length - 1];
+      if (g && g.pace === c.pace) g.cells.push(c);
+      else groups.push({ pace: c.pace, cells: [c] });
+      return groups;
+    }, [])
+    .map(
+      (g) => `  <div style="display:flex; flex-direction:column; gap:4px; min-width:0; flex:${g.cells.length} 1 min(100%, ${g.cells.length * 60}px); max-width:100%">
+    <span style="font-family:${mono}; font-size:10px; letter-spacing:0.12em; color:oklch(0.52 0.01 80); white-space:nowrap; border-bottom:1px solid oklch(0.26 0.012 70); padding-bottom:2px">EVERY ${esc(g.pace).toUpperCase()}${g.cells.length > 1 ? ` &middot; ${g.cells.length}` : ""}</span>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(54px, 1fr)); gap:5px 6px; min-width:0">
+${g.cells
     .map(
       // The asterisk explained nothing for as long as it existed. It still marks
       // the cell, and now the cell opens and says which two numbers disagree,
@@ -5287,21 +5312,25 @@ ${D.cycles
       // builds. Without them the number under the bar was a sentence written
       // once an hour and read as live: "5m remaining" at 22:38, on a file built
       // at 21:45, beside a clock that was right to the second.
-      (c) => `    <div class="xopen" data-explain="rhythm:${esc(c.id)}" data-cycle-id="${esc(c.id)}" data-cycle-last="${c.last || ""}" data-cycle-every="${c.intervalMs}" data-cycle-grid="${c.grid ? 1 : 0}" title="every ${esc(c.pace)}${c.tight ? " — tightened after a fault" : ""} · click to see how it is wired" style="display:flex; flex-direction:column; gap:5px; min-width:0">
+      (c) => `    <div class="xopen" data-explain="rhythm:${esc(c.id)}" data-cycle-id="${esc(c.id)}" data-cycle-last="${c.last || ""}" data-cycle-every="${c.intervalMs}" data-cycle-grid="${c.grid ? 1 : 0}" title="${esc(c.name)} · every ${esc(c.pace)}${c.tight ? " — tightened after a fault" : ""} · click to see how it is wired" style="display:flex; flex-direction:column; gap:3px; min-width:0${c.policy ? "; grid-column:span 2" : ""}">
       <!-- THE STACK, top to bottom - operator, 2026-09-13: "1. Progress Bar
            2. Colored (Time)  Total Time - both on same line. 3. Stack Label
            4. Any other subtext." The bar leads because it is the thing a
            glance reads; the countdown wears the bar's own colour so the two
            are read as one fact; the total sits opposite it as the yardstick;
            the name is underneath, where a label goes. -->
-      <div style="height:5px; background:oklch(0.24 0.012 70); border-radius:3px; overflow:hidden">
-        <div data-live="bar" style="height:100%; width:${c.pct.toFixed(1)}%; background:${c.hue}; border-radius:3px"></div>
+      <div style="height:4px; background:oklch(0.24 0.012 70); border-radius:2px; overflow:hidden">
+        <div data-live="bar" style="height:100%; width:${c.pct.toFixed(1)}%; background:${c.hue}; border-radius:2px"></div>
       </div>
-      <div style="display:flex; align-items:baseline; gap:6px; min-width:0">
-        <span data-live="when" style="font-family:${mono}; font-size:13px; font-weight:500; color:${c.hue}; white-space:nowrap">${esc(c.when)}</span>
-        <span style="font-family:${mono}; font-size:11px; color:${c.tight ? "oklch(0.80 0.11 25)" : "oklch(0.52 0.01 80)"}; margin-left:auto; white-space:nowrap">${esc(c.pace)}${c.tight ? " *" : ""}</span>
+      <div style="display:flex; align-items:baseline; gap:4px; min-width:0">
+        <span data-live="when" style="font-family:${mono}; font-size:11.5px; font-weight:500; color:${c.hue}; white-space:nowrap">${esc(c.when)}</span>
+        ${
+          // The pace now heads the group, so the cell only has to say when its
+          // own pace is NOT the one it was declared at.
+          c.tight ? `<span style="font-family:${mono}; font-size:10px; color:oklch(0.80 0.11 25); margin-left:auto; white-space:nowrap">*</span>` : ""
+        }
       </div>
-      <div style="display:flex; align-items:center; gap:6px; min-width:0">
+      <div style="display:flex; align-items:center; gap:4px; min-width:0">
         ${
           // THE BEAT LAMP - operator, 2026-09-14: "check if the ping is alive
           // ... and report a green button beside pulse to show active."
@@ -5317,7 +5346,7 @@ ${D.cycles
           // green has to be earned every thirty seconds.
           c.grid ? `<span data-live="beat" title="pulse: not yet checked" style="width:8px; height:8px; border-radius:50%; background:oklch(0.45 0.01 80); flex:none; display:inline-block"></span>` : ""
         }
-        <span style="font-family:${mono}; font-size:12px; letter-spacing:0.08em; color:oklch(0.80 0.01 80); overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${esc(c.name).toUpperCase()}</span>
+        <span style="font-family:${mono}; font-size:10px; letter-spacing:0.03em; color:oklch(0.80 0.01 80); overflow:hidden; text-overflow:ellipsis; white-space:nowrap">${esc(c.name).toUpperCase()}</span>
       </div>
       <!-- ON ITS OWN LINE, NOT BESIDE THE NAME. The first version put this badge
            inside the name span, which is clipped to the cell width - so the badge
@@ -5327,6 +5356,10 @@ ${D.cycles
            again. -->
       ${c.policy ? `<span class="xflag">NOT A TRIGGER</span>` : ""}
     </div>`,
+    )
+    .join("\n")}
+    </div>
+  </div>`,
     )
     .join("\n")}
   </div>
