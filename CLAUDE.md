@@ -5,6 +5,10 @@ Read `AGENTS.md` before doing substantive work here — it is the binding law fo
 **Role:** factory-repo (`repo_id: refer-script-factory` in the ecosystem map)
 **Purpose:** seed implementation and doctrine source for the REFER Script Factory — the provider-neutral system that converts ratified REFER Execution Contracts and verified methods into bounded script plans, artifacts, verification evidence, and reusable registrations. CLI/HTTP/MCP are adapters around it, not the product identity.
 
+## The root intent - fluidity, never friction
+
+_Operator, 2026-12-10 2:36 PM ET: "it's not my intent to introduce friction. If anything, to reduce it or eliminate it. We got to eliminate or replace intelligent friction with intelligent fluidity."_ It sits above every other intent, in every repo. Never add a step a person has to work out (no zip files, no hunting for pages, no commands to run): give a one-tap link to the exact place, or do it for them remotely. Where friction guards something (a safety limit, a step that cannot be undone), keep the guard and make it one clear question at the right moment. Removing friction you find is already permitted; say so in one plain line in your report. The full intent charter lives in the Telechurch repo: `refer.app/refer.telechurch.intents.md`.
+
 ## Read this before editing anything in `machines/` or `engine/`
 
 **There is no deploy step. Saving a file is deploying it.** A scheduler reads `machines/*.cjs` off disk at the moment it fires, every five minutes, against a live board. Main is production; the only rollback is another commit. A half-edited machine does not run at all, so a file left part-written silently stops the rhythm it drives.
