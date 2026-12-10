@@ -200,6 +200,19 @@ function newestWrite(dir, freshAfter) {
  */
 function sessionLife(id, root, aliveMs) {
   if (!id) return null;
+  // A LEASE (I6S7, 2026-12-10). A cloud project thread has no transcript on
+  // this machine, so nothing above can ever prove it alive, and a card it was
+  // working on looked abandoned the moment the Mac session that stamped it for
+  // it went quiet - the auto door could hand the same work to a second agent.
+  // "lease:<holder>@<ISO time>" is a claim with an end: alive until that time,
+  // then read as abandoned like any other stale stamp, so a lease can never
+  // hold a card forever. <holder> is the thread's intake number (I21, I6S7) or
+  // another name a person can read.
+  const lease = leaseOf(id);
+  if (lease) {
+    const now = Date.now();
+    return { where: `lease held by ${lease.holder} until ${lease.untilIso}`, at: now, until: lease.until, lease: true, alive: now < lease.until };
+  }
   const repoRoot = repoRootOf(root);
   const baseToken = tokenize(repoRoot);
   const seen = [];
@@ -269,4 +282,12 @@ function sessionLife(id, root, aliveMs) {
   return { ...newest, alive: Date.now() - newest.at < aliveMs };
 }
 
-module.exports = { sessionLife, repoRootOf, tokenize, newestWrite, PROJECTS, NOT_EVIDENCE };
+/** "lease:<holder>@<ISO time>" -> { holder, until, untilIso }, or null. */
+function leaseOf(id) {
+  const m = /^lease:([A-Za-z0-9._-]{1,60})@(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?Z)$/.exec(String(id || ""));
+  if (!m) return null;
+  const until = Date.parse(m[2]);
+  return Number.isFinite(until) ? { holder: m[1], until, untilIso: m[2] } : null;
+}
+
+module.exports = { leaseOf, sessionLife, repoRootOf, tokenize, newestWrite, PROJECTS, NOT_EVIDENCE };
