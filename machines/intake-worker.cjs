@@ -289,7 +289,18 @@ const alive = (id) => {
 const heldByLiveSession = (id) => dispatchFor.has(String(id)) && alive(dispatchFor.get(String(id)).session);
 
 const onBelt = records.filter((r) => !isDone(r) && !isCloser(r) && !isAnnotation(r) && heldByLiveSession(r.id));
-const room = Math.max(0, CAPACITY - onBelt.length);
+// A LEASE HOLDS ITS CARD, NOT A SEAT (I6S16, 2026-12-11). A project thread's
+// card carries a "lease:<thread>@<until>" holder (I6S7) so this door never
+// dispatches it twice - heldByLiveSession still says so, and it is still
+// "on the belt" for the board. But that thread runs in the cloud, not on this
+// Mac, and CAPACITY is how many sessions this Mac runs at once. Counted as
+// seats, the 9 leases the backfill wrote (2026-12-10, 4 PM ET) filled all
+// three and more: the door reported 18/3, room for 0, and dispatched nothing
+// with 169 items offered. This is not "counting only our own dispatches" -
+// every live Mac session still counts, whichever door made it.
+const isLease = (id) => /^lease:/.test(String((dispatchFor.get(String(id)) || {}).session || ""));
+const onThisMac = onBelt.filter((r) => !isLease(r.id));
+const room = Math.max(0, CAPACITY - onThisMac.length);
 
 // ONLY A CONTRACT MAY BE DISPATCHED.
 //
@@ -1292,6 +1303,7 @@ const report = {
   repo: path.basename(ROOT),
   capacity: CAPACITY,
   onBelt: onBelt.length,
+  onThisMac: onThisMac.length,
   room,
   // `waiting` is what THIS DOOR could take: entries on the watcher's ready-list
   // that are still pullable. The board's AUTO lane and the watcher's doors zone
@@ -1357,7 +1369,7 @@ if (!DRY) {
 if (JSON_OUT) {
   console.log(JSON.stringify(report, null, 2));
 } else {
-  console.log(`intake-worker: ${onBelt.length}/${CAPACITY} on the belt, ${waiting.length} offered by the watcher, room for ${room}  [${report.repo}]${DRY ? "   DRY - nothing written" : ""}`);
+  console.log(`intake-worker: ${onThisMac.length}/${CAPACITY} sessions on this Mac (${onBelt.length - onThisMac.length} more held by project threads), ${waiting.length} offered by the watcher, room for ${room}  [${report.repo}]${DRY ? "   DRY - nothing written" : ""}`);
   // THE LIST IS NAMED EVERY RUN, whatever it says, because a verdict printed
   // only on failure makes silence ambiguous.
   console.log(`  ready-list  ${queue.state.toUpperCase()} - ${queue.why}`);
