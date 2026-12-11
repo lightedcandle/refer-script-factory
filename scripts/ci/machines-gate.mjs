@@ -238,6 +238,12 @@ const MANIFEST = {
   "intake-worker.cjs": { args: ["--dry", "--json"], exit: 0, why: "drains the watcher's ready-list. --dry because --json alone still writes a report and would still dispatch if a fixture ever carried an auto mode file; the fixture has no ready-list, so it reports the list ABSENT and exits 0 - an empty morning is healthy" },
   "kind.cjs": { args: [], exit: 0, why: "library - the belt's vocabulary, required by everything that reads it" },
   "manager.cjs": { args: ["--json"], exit: 1, writes: true, why: "finds work nobody is carrying. HAS NO READ-ONLY FLAG: this run appends two records, which is safe only because the fixture is a temp directory" },
+  "monitor-snapshot.cjs": {
+    args: ["--self-test"],
+    exit: 0,
+    why: "every count the phone monitor shows (open, building, stuck, done, merged, live, the six stations, the lights) from fixed records on a fixed instant, Atlanta midnight in winter and summer, no machine path in the result - then the live reader against the fixture, which must not throw. Writes nothing; --push is never run here",
+    expect: (out) => out.includes("monitor-snapshot self-test: all passed"),
+  },
   "mind-watch.cjs": { args: ["--dry", "--json"], exit: 1, why: "no database credentials, and it refuses to report a condition as met because it could not check" },
   "night-watch.cjs": { args: ["--json"], exit: 2, why: "no baseline was ever marked. Exit 2 and not 1: never-ran and ran-and-found-nothing are different facts" },
   "provider-watch.cjs": { args: ["--json"], exit: [0, 1], why: "asks the host whether Docker is running, which is not a property of this repo. Both codes are correct; crashing is not, so the run must still emit JSON carrying docker.reachable", expect: (out) => "reachable" in (JSON.parse(out).docker || {}) },
