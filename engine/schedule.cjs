@@ -176,6 +176,20 @@ const human2 = (msVal) => {
 // locations" is the operator's phrase and it is also the safer design: a shared
 // manifest is a file every concurrent session edits at once.
 
+// A station's exit, read for what it meant. Exit 0 is ok. Exit 1 with no sign
+// of a crash is a station reporting findings (autonomy-check, manager,
+// board-see and the gates do this on purpose). Anything else is broken: another
+// exit code, a signal, no exit at all, or a crash's own words in the output.
+const CRASH = /(^\s+at .+:\d+:\d+\)?$)|Cannot find module|SyntaxError|ReferenceError|TypeError|ERR_[A-Z_]{3,}|ENOENT|EACCES|out of memory|Killed/m;
+function outcomeOf(res) {
+  const lines = String((res.stdout || "") + "\n" + (res.stderr || "")).split("\n").map((l) => l.trim()).filter(Boolean);
+  const first = (lines[0] || "").slice(0, 160);
+  if (res.status === 0) return { outcome: "ok", said: first };
+  const crash = lines.find((l) => CRASH.test(l));
+  if (res.status === 1 && !res.signal && !crash && !lines.some((l) => /^at .+:\d+:\d+\)?$/.test(l))) return { outcome: "findings", said: first };
+  return { outcome: "broken", said: (crash || first || `exit ${res.status}${res.signal ? ` (${res.signal})` : ""}`).slice(0, 160) };
+}
+
 function discover() {
   const found = [];
   const seen = new Set();
@@ -881,6 +895,15 @@ for (const st of due) {
     s.lockedAt = null;
     s.lastRunAt = Date.now();
     s.lastExit = res ? res.status : null;
+    // WHAT THE EXIT MEANT (I6S15, operator 2026-12-11: "Edit the board and
+    // indicators so it doesn't give you the wrong impression"). A station that
+    // exits 1 to say "I found things" is not broken, and a single hiccup is
+    // not a failure. outcome is ok | findings | broken; faultStreak counts
+    // broken runs in a row, so a light goes red only on the second one.
+    const meant = res ? outcomeOf(res) : { outcome: "broken", said: "the run could not be observed" };
+    s.lastOutcome = meant.outcome;
+    s.lastSaid = meant.said;
+    s.faultStreak = meant.outcome === "broken" ? (Number(s.faultStreak) || 0) + 1 : 0;
     s.requestedFor = null;
     s.runs = (s.runs || 0) + 1;
     // A run answers the last skip. Left in place, the reason sat beside a clean
