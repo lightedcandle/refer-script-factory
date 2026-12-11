@@ -300,14 +300,17 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
   // The checker's receipts: what is in line, what merged, what went live.
   const latestByPr = new Map();
   for (const r of receipts) {
-    const slug = String(r.repo || "").split("/").pop();
-    const key = `${slug}#${r.pr}`;
+    const slug = String(r.repo || "").split("/").pop() || (r.home ? Object.keys(SLUG_TO_ID).find((k) => SLUG_TO_ID[k] === r.home) || r.home : "");
+    const key = `${slug.toLowerCase()}#${r.pr}`;
     const prev = latestByPr.get(key);
-    if (!prev || at(r) >= at(prev)) latestByPr.set(key, { ...r, slug });
+    if (!prev || at(r) >= at(prev)) latestByPr.set(key, { ...r, slug: slug.toLowerCase() || "" });
   }
   for (const r of latestByPr.values()) {
     const t = at(r);
-    const repoId = SLUG_TO_ID[r.slug] || r.slug;
+    // A receipt names its repository by slug; one that names none was written
+    // by the checker of the repo whose folder keeps the receipts.
+    const low = String(r.slug || "").toLowerCase();
+    const repoId = SLUG_TO_ID[low] || Object.entries(SLUG_TO_ID).find(([k]) => low && low.startsWith(k.split("-")[0]))?.[1] || r.slug || r.home;
     const tile = tiles.find((x) => x.id === repoId);
     const merged = /^merged/.test(String(r.merge || ""));
     const label = short(`${r.lineage ? "" : ""}${r.title || `#${r.pr}`}`, 48);
@@ -347,6 +350,12 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
     if (pieces.length >= 8) break;
   }
 
+  // A tile per repo with something to show (open work, a merge today, or a
+  // step this week), busiest first, at most six: a phone row holds three.
+  const shown = tiles
+    .filter((x) => x.open || x.building || x.mergedToday || (x.lastStepMin != null && x.lastStepMin < 7 * 24 * 60))
+    .sort((a, b) => b.building - a.building || b.mergedToday - a.mergedToday || b.open - a.open)
+    .slice(0, 6);
   feed.sort((a, b) => b.t - a.t);
   const lightList = LIGHTS.map(([id, name]) => lights.get(id) || { id, name, state: "absent", agoMin: null });
   lightList.push(board ? { id: "board", name: "Mac board", state: "ok", agoMin: Math.round((now - board.since) / MIN) } : { id: "board", name: "Mac board", state: by === "clock" ? "late" : "absent", agoMin: null });
@@ -361,7 +370,7 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
     steps: { today: stepsToday, yesterdaySoFar: stepsYesterdaySoFar, hours, hourEndsAt: new Date(hourStart + HOUR).toISOString() },
     stations,
     route: pieces,
-    repos: tiles,
+    repos: shown,
     clocks,
     lights: lightList,
     feed: feed.slice(0, 15).map((f) => ({ at: new Date(f.t).toISOString(), tag: f.tag, repo: f.repo, text: f.text })),
@@ -373,7 +382,7 @@ function snapshotHere({ by = "print", now = Date.now(), env = process.env } = {}
   const subs = subjects(env);
   const repos = subs.map((s) => ({ ...s, records: readLines(path.join(s.root, ".claude/agent-context/findings.jsonl")), schedule: readJson(path.join(s.root, ".claude/agent-context/schedule-state.json"), {}) }));
   const receipts = [];
-  for (const s of subs) receipts.push(...readLines(path.join(s.root, ".claude/agent-context/aperture-receipts.jsonl")).filter((r) => now - at(r) < 36 * HOUR));
+  for (const s of subs) receipts.push(...readLines(path.join(s.root, ".claude/agent-context/aperture-receipts.jsonl")).filter((r) => now - at(r) < 36 * HOUR).map((r) => ({ ...r, home: s.id })));
   const aliveCache = new Map();
   const alive = (session, root) => {
     if (!LIFE) return false;
@@ -465,11 +474,14 @@ function selfTest() {
     { at: iso(now - 2 * MIN), repo: "lightedcandle/telechurch-e2e", pr: 11, title: "I22 panels merged late", verdict: "success", merge: "merged" },
     { at: iso(now - 5 * MIN), repo: "lightedcandle/telechurch-e2e", pr: 12, title: "I30 group calls", verdict: "pending" },
     { at: iso(now - 30 * MIN), repo: "lightedcandle/refer-script-factory", pr: 5, title: "factory change", verdict: "success", merge: "merged" },
+    { at: iso(now - 40 * MIN), repo: "lightedcandle/Telechurch-E2E", pr: 13, title: "named in capitals", verdict: "success", merge: "merged" },
+    { at: iso(now - 50 * MIN), pr: 14, title: "named by nobody", verdict: "success", merge: "merged", home: "telechurch" },
   ];
   const s = buildSnapshot({
     repos: [
       { id: "telechurch", name: "Telechurch", root: "/t", records, schedule },
       { id: "refer-script-factory", name: "Script Factory", root: "/f", records: [], schedule: {} },
+      { id: "quiet-repo", name: "Quiet", root: "/q", records: [], schedule: {} },
     ],
     receipts,
     now,
@@ -482,9 +494,11 @@ function selfTest() {
   assert.strictEqual(s.ticker.stuck, 1, "one taken by a session that went quiet");
   assert.strictEqual(s.ticker.doneToday, 1);
   assert.strictEqual(s.ticker.waitingOnYou, 1);
-  assert.strictEqual(s.ticker.mergedToday, 3);
-  assert.strictEqual(s.ticker.liveToday, 2, "the early Telechurch merge (a follow clock ran after it) and the factory merge");
-  assert.deepStrictEqual(s.stations, { in: 1, sorted: 1, build: 1, check: 1, merge: 1, live: 2 });
+  assert.strictEqual(s.ticker.mergedToday, 5);
+  assert.strictEqual(s.ticker.liveToday, 4, "the earlier Telechurch merges (a follow clock ran after them) and the factory merge");
+  assert.deepStrictEqual(s.stations, { in: 1, sorted: 1, build: 1, check: 1, merge: 1, live: 4 });
+  assert.strictEqual(s.repos.find((r) => r.id === "telechurch").mergedToday, 4, "every Telechurch receipt counts on its tile, however it names the repo");
+  assert.ok(!s.repos.some((r) => r.id === "quiet-repo"), "a repo with nothing to show has no tile");
   assert.strictEqual(s.route[0].station, "check", "what is moving comes first");
   assert.ok(s.route.length <= 8);
   assert.strictEqual(s.lights.find((l) => l.id === "pr-check").state, "failing");
