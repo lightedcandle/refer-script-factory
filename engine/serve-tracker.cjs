@@ -1413,3 +1413,60 @@ function tryListen(port) {
   });
 }
 tryListen(WANTED);
+
+// ---- THE PHONE MONITOR'S MINUTE (I13S2, 2026-12-11) ---------------------------
+//
+// Operator, 2026-12-10, of the v3 phone monitor: "Yes i love this live
+// information layout better." The phone cannot reach this machine, so this
+// server - the one process here that is always up - pushes the factory's "now"
+// to the cloud once a minute: machines/monitor-snapshot.cjs --push --by board,
+// run in each repo that declares a feed (tools/factory/monitor.source.json;
+// today only Telechurch, whose database the phone page reads). The clock's
+// five-minute station is the backstop, and says "by clock", so a phone that
+// stops seeing "board" knows this server stopped rather than the Mac.
+//
+// Never two at once, never longer than fifty seconds, never on a host that is
+// not the heartbeat host (the Mac) unless REFER_MONITOR_PUSH=1; =0 turns it off
+// anywhere. A failed push is printed and the next minute tries again: nothing
+// here can stop the board from serving.
+const MONITOR_EVERY_MS = 60 * 1000;
+const MONITOR_SINCE = Date.now();
+const monitorOn = process.env.REFER_MONITOR_PUSH === "1" || (process.env.REFER_MONITOR_PUSH !== "0" && process.platform === "darwin");
+let monitorBusy = false;
+function monitorPush() {
+  if (monitorBusy) return;
+  const machine = path.join(__dirname, "../machines/monitor-snapshot.cjs");
+  const homes = Object.values(REPOS).filter((r) => r.active !== false && fs.existsSync(path.join(r.path, "tools/factory/monitor.source.json")));
+  if (!homes.length || !fs.existsSync(machine)) return;
+  monitorBusy = true;
+  let left = homes.length;
+  for (const r of homes) {
+    let child;
+    try {
+      child = spawn(process.execPath, [machine, "--push", "--by", "board"], {
+        cwd: r.path,
+        env: { ...process.env, MONITOR_BOARD_SINCE: String(MONITOR_SINCE), REFER_ECOSYSTEM_MAP: process.env.REFER_ECOSYSTEM_MAP || ECOSYSTEM_MAP || "" },
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (e) {
+      console.log(`monitor push could not start in ${r.id}: ${e.message}`);
+      if (--left === 0) monitorBusy = false;
+      continue;
+    }
+    let out = "";
+    child.stdout.on("data", (d) => (out += d));
+    child.stderr.on("data", (d) => (out += d));
+    const cap = setTimeout(() => child.kill(), 50 * 1000);
+    child.on("close", (code) => {
+      clearTimeout(cap);
+      if (code !== 0) console.log(`monitor push (${r.id}) exit ${code}: ${out.trim().slice(0, 300)}`);
+      if (--left === 0) monitorBusy = false;
+    });
+    child.on("error", () => {});
+  }
+}
+if (monitorOn) {
+  setTimeout(monitorPush, 15 * 1000).unref();
+  setInterval(monitorPush, MONITOR_EVERY_MS).unref();
+}
