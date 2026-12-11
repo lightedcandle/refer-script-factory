@@ -172,13 +172,26 @@ const LIGHTS = [
   ["error-rate", "Error watch"],
 ];
 
+// WHAT A LIGHT MEANS (I6S15, operator 2026-12-11: "Edit the board and
+// indicators so it doesn't give you the wrong impression"):
+//   ok        ran on time and finished cleanly
+//   findings  ran on time and reported things to do (exit 1, no crash): amber
+//   retrying  broke once - one hiccup is not a failure: amber
+//   failing   broke twice or more in a row, or did not run at all: red
+//   late      has not run for well past its interval: amber
+// Red means broken, never "has a backlog". The engine records lastOutcome and
+// faultStreak; a clock state written before it did is read from its exit code
+// (1 = findings, anything else = failing).
 function clockState(s, now) {
   if (!s || !s.lastRunAt) return { state: "never", ago: null };
   const every = Number(s.intervalMs) || 5 * MIN;
   const ago = now - Number(s.lastRunAt);
-  if (s.lastExit != null && s.lastExit !== 0) return { state: "failing", ago };
-  if (ago > every * 2.5 + 10 * MIN) return { state: "late", ago };
-  return { state: "ok", ago };
+  const said = s.lastSaid ? String(s.lastSaid) : null;
+  const outcome = s.lastOutcome || (s.lastExit == null ? "broken" : s.lastExit === 0 ? "ok" : s.lastExit === 1 ? "findings" : "broken");
+  const streak = s.lastOutcome ? Number(s.faultStreak) || 0 : outcome === "broken" ? 2 : 0;
+  if (outcome === "broken") return { state: streak >= 2 ? "failing" : "retrying", ago, said };
+  if (ago > every * 2.5 + 10 * MIN) return { state: "late", ago, said };
+  return { state: outcome === "findings" ? "findings" : "ok", ago, said };
 }
 
 // ---- the snapshot ----------------------------------------------------------------
@@ -198,9 +211,13 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
   const route = [];
   const feed = [];
   const tiles = [];
-  const ticker = { onBelt: 0, newToday: 0, building: 0, doneToday: 0, doneYesterdaySoFar: 0, mergedToday: 0, liveToday: 0, stuck: 0, waitingOnYou: 0 };
+  // toSort: open decisions the factory raised. Under his working agreement
+  // (2026-12-10) Claude sorts them and only what is genuinely his reaches him,
+  // so they are NOT "waiting on you". waitingOnYou keeps the same number for
+  // readers written before this; new readers show toSort.
+  const ticker = { onBelt: 0, newToday: 0, building: 0, doneToday: 0, doneYesterdaySoFar: 0, mergedToday: 0, liveToday: 0, stuck: 0, waitingOnYou: 0, toSort: 0 };
   const stations = { in: 0, sorted: 0, build: 0, check: 0, merge: 0, live: 0 };
-  const clocks = { total: 0, late: 0, failing: 0 };
+  const clocks = { total: 0, late: 0, failing: 0, findings: 0, retrying: 0 };
   const lights = new Map();
   const followRanAt = {};
 
@@ -256,6 +273,7 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
     ticker.doneToday += closedToday.size;
     ticker.doneYesterdaySoFar += closedYesterday.size;
     ticker.waitingOnYou += decisions.length;
+    ticker.toSort += decisions.length;
     stations.in += deposits.length;
     stations.sorted += sorted;
     stations.build += building;
@@ -266,8 +284,10 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
       clocks.total++;
       if (st.state === "late") clocks.late++;
       if (st.state === "failing") clocks.failing++;
+      if (st.state === "findings") clocks.findings++;
+      if (st.state === "retrying") clocks.retrying++;
       const want = LIGHTS.find(([lid]) => lid === id);
-      if (want && !lights.has(id)) lights.set(id, { id, name: want[1], state: st.state, agoMin: st.ago == null ? null : Math.round(st.ago / MIN) });
+      if (want && !lights.has(id)) lights.set(id, { id, name: want[1], state: st.state, agoMin: st.ago == null ? null : Math.round(st.ago / MIN), ...(st.state !== "ok" && st.said ? { said: short(st.said, 90) } : {}) });
       if ((id === "pages-follow" || id === "edge-follow") && s && s.lastRunAt && !s.lastExit) followRanAt[repo.id] = Math.max(followRanAt[repo.id] || 0, Number(s.lastRunAt));
     }
     ticker.stuck += stuckWork;
@@ -501,7 +521,15 @@ function selfTest() {
   assert.ok(!s.repos.some((r) => r.id === "quiet-repo"), "a repo with nothing to show has no tile");
   assert.strictEqual(s.route[0].station, "check", "what is moving comes first");
   assert.ok(s.route.length <= 8);
-  assert.strictEqual(s.lights.find((l) => l.id === "pr-check").state, "failing");
+  assert.strictEqual(s.lights.find((l) => l.id === "pr-check").state, "findings", "exit 1 is a station reporting findings, not a broken one");
+  const cs = (st) => clockState({ lastRunAt: now - MIN, intervalMs: 5 * MIN, ...st }, now).state;
+  assert.strictEqual(cs({ lastExit: 2 }), "failing", "an old record with exit 2 is broken");
+  assert.strictEqual(cs({ lastExit: 2, lastOutcome: "broken", faultStreak: 1 }), "retrying", "one hiccup is not a failure");
+  assert.strictEqual(cs({ lastExit: 2, lastOutcome: "broken", faultStreak: 2 }), "failing", "twice in a row is");
+  assert.strictEqual(cs({ lastExit: 1, lastOutcome: "findings", faultStreak: 0 }), "findings");
+  assert.strictEqual(cs({ lastExit: 0, lastOutcome: "ok" }), "ok");
+  assert.strictEqual(clockState({ lastRunAt: now - 60 * MIN, intervalMs: 5 * MIN, lastExit: 1, lastOutcome: "findings" }, now).state, "late", "late outranks findings");
+  assert.strictEqual(s.clocks.failing, 0, "nothing in the fixture is broken");
   assert.strictEqual(s.lights.find((l) => l.id === "pages-follow").state, "late", "40 minutes on a 10-minute clock");
   assert.strictEqual(s.lights.find((l) => l.id === "board").state, "ok");
   assert.strictEqual(s.steps.hours.length, 24);

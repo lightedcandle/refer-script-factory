@@ -1522,6 +1522,7 @@ function main(lockState) {
         running: iv === null ? null : humanMs(iv),
         runs: s ? s.runs || 0 : null,
         lastExit: s ? (s.lastExit === undefined ? null : s.lastExit) : null,
+        lastOutcome: s ? s.lastOutcome || null : null,
         lastRun: lastRunAt ? new Date(lastRunAt).toISOString() : null,
         quietFor: lastRunAt ? humanMs(now - lastRunAt) : null,
         external: !!t.external,
@@ -1630,10 +1631,16 @@ function main(lockState) {
         continue;
       }
 
-      if (s.lastExit !== 0 && s.lastExit !== null && s.lastExit !== undefined) {
+      // A station that exits 1 to report findings is doing its job, and one
+      // broken run is a hiccup the next tick answers (I6S15, 2026-12-11). Only
+      // a crash, or a break twice in a row, is a fault. A clock state from
+      // before the engine recorded the outcome is read from its exit code.
+      const meant = s.lastOutcome || (s.lastExit === 0 || s.lastExit == null ? "ok" : s.lastExit === 1 ? "findings" : "broken");
+      const streak = s.lastOutcome ? Number(s.faultStreak) || 0 : 2;
+      if (meant === "broken" && streak >= 2) {
         push(
           "FAULTED",
-          `it ran ${humanMs(now - lastRunAt)} ago and exited ${s.lastExit}. On the board this shows only as a tightened interval, which reads like diligence rather than like a fault.`,
+          `it ran ${humanMs(now - lastRunAt)} ago and exited ${s.lastExit}${streak > 1 && s.lastOutcome ? `, broken ${streak} runs in a row` : ""}${s.lastSaid ? ` (${s.lastSaid})` : ""}. On the board this shows only as a tightened interval, which reads like diligence rather than like a fault.`,
         );
         continue;
       }

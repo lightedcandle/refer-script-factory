@@ -2856,8 +2856,11 @@ const explainRhythm = (s) => {
   const declaredMs = durMs(d.every) || 0;
   const liveMs = Number(st.intervalMs) || 0;
   const floorMs = durMs(d.floor) || 0;
-  const clean = st.lastExit === 0;
-  const faulted = st.lastExit != null && st.lastExit !== 0;
+  // Exit 1 with no crash is a station reporting findings, not a fault (I6S15);
+  // the engine records which it was as lastOutcome.
+  const outcome = st.lastOutcome || (st.lastExit == null ? null : st.lastExit === 0 ? "ok" : st.lastExit === 1 ? "findings" : "broken");
+  const clean = outcome === "ok" || outcome === "findings";
+  const faulted = outcome === "broken";
   const atFloor = !!floorMs && liveMs === floorMs;
 
   let headline = null;
@@ -2979,7 +2982,13 @@ const explainRhythm = (s) => {
       wire("last fired", s.last ? `${hhmm(s.last)} · ${ago(s.last)}` : null, stateOf("lastRunAt"), s.last ? { at: s.last, t: "stampago" } : null),
       wire(
         "how it exited",
-        st.lastExit === null || st.lastExit === undefined ? null : st.lastExit === 0 ? "0 — clean" : `${st.lastExit} — fault`,
+        st.lastExit === null || st.lastExit === undefined
+          ? null
+          : st.lastExit === 0
+            ? "0 — clean"
+            : outcome === "findings"
+              ? `${st.lastExit} — ran, and reported things to do${st.lastSaid ? `: ${st.lastSaid}` : ""}`
+              : `${st.lastExit} — broken${Number(st.faultStreak) > 1 ? `, ${st.faultStreak} runs in a row` : Number(st.faultStreak) === 1 ? ", once (retrying)" : ""}${st.lastSaid ? `: ${st.lastSaid}` : ""}`,
         stateOf("lastExit"),
       ),
       wire("runs recorded", st.runs === null || st.runs === undefined ? null : st.runs, stateOf("runs")),
