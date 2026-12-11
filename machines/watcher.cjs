@@ -2011,7 +2011,11 @@ function main(lockState) {
     return prior === undefined || prior === null || prior !== a.watchSig;
   };
 
-  const annotationCandidates = byOutcome.COMPLETE.map(annotationFor);
+  // A record with no id cannot be annotated: the note would name "undefined" and
+  // attach to nothing (2026-11-03, watched-undefined-mvzywqgc; the annotation gate
+  // has failed on it since). Skip it here; such a record is a shape fault for the
+  // gates that read deposits, not something to annotate.
+  const annotationCandidates = byOutcome.COMPLETE.filter((x) => x.r && x.r.id != null && String(x.r.id).trim() !== "").map(annotationFor);
   const wouldAnnotate = annotationCandidates.filter(moved);
   const annotationsUnchanged = annotationCandidates.length - wouldAnnotate.length;
 
