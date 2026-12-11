@@ -160,6 +160,14 @@ function subjects(env = process.env) {
   return out;
 }
 
+// A receipt names its repository by slug; one that names none was written by
+// the checker of the repo whose folder keeps the receipts (r.home).
+function receiptRepo(r) {
+  const low = String(String(r.repo || "").split("/").pop() || "").toLowerCase();
+  if (!low) return r.home || "";
+  return SLUG_TO_ID[low] || Object.entries(SLUG_TO_ID).find(([k]) => low.startsWith(k.split("-")[0]))?.[1] || low;
+}
+
 // ---- the lights: the clocks a glance needs ----------------------------------------
 
 const LIGHTS = [
@@ -201,7 +209,7 @@ function clockState(s, now) {
  * [{id, name, records, schedule}], `receipts` the checker's lines,
  * `alive(session, root)` says whether a card's worker is still on it.
  */
-function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => false, by = "print", board = null }) {
+function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => false, by = "print", board = null, perRepo = true }) {
   const today = dayStart(now);
   const yStart = dayStart(today - 12 * HOUR);
   const hours = Array.from({ length: 24 }, () => 0);
@@ -318,19 +326,23 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
   }
 
   // The checker's receipts: what is in line, what merged, what went live.
+  // Every receipt is also a step on the chart (I13S2, 2026-12-11): the chart
+  // read the belt alone, and a belt reset that morning blanked 22 hours of a
+  // working factory. The checker's own record keeps the day honest.
   const latestByPr = new Map();
   for (const r of receipts) {
-    const slug = String(r.repo || "").split("/").pop() || (r.home ? Object.keys(SLUG_TO_ID).find((k) => SLUG_TO_ID[k] === r.home) || r.home : "");
-    const key = `${slug.toLowerCase()}#${r.pr}`;
+    const t = at(r);
+    if (t >= today && t <= now) stepsToday++;
+    if (t >= yStart && t < yStart + (now - today)) stepsYesterdaySoFar++;
+    const h = Math.floor((hourStart - Math.floor(t / HOUR) * HOUR) / HOUR);
+    if (h >= 0 && h < 24) hours[23 - h]++;
+    const key = `${receiptRepo(r)}#${r.pr}`;
     const prev = latestByPr.get(key);
-    if (!prev || at(r) >= at(prev)) latestByPr.set(key, { ...r, slug: slug.toLowerCase() || "" });
+    if (!prev || t >= at(prev)) latestByPr.set(key, r);
   }
   for (const r of latestByPr.values()) {
     const t = at(r);
-    // A receipt names its repository by slug; one that names none was written
-    // by the checker of the repo whose folder keeps the receipts.
-    const low = String(r.slug || "").toLowerCase();
-    const repoId = SLUG_TO_ID[low] || Object.entries(SLUG_TO_ID).find(([k]) => low && low.startsWith(k.split("-")[0]))?.[1] || r.slug || r.home;
+    const repoId = receiptRepo(r);
     const tile = tiles.find((x) => x.id === repoId);
     const merged = /^merged/.test(String(r.merge || ""));
     const label = short(`${r.lineage ? "" : ""}${r.title || `#${r.pr}`}`, 48);
@@ -380,6 +392,20 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
   const lightList = LIGHTS.map(([id, name]) => lights.get(id) || { id, name, state: "absent", agoMin: null });
   lightList.push(board ? { id: "board", name: "Mac board", state: "ok", agoMin: Math.round((now - board.since) / MIN) } : { id: "board", name: "Mac board", state: by === "clock" ? "late" : "absent", agoMin: null });
 
+  // ONE REPO AT A TIME (I13S2, operator 2026-12-11: "some type of a drop down,
+  // so that I know what I'm looking at, if I'm looking at all boards or ...
+  // the telechurch board"). The same picture for each repo that has a tile, so
+  // the phone can switch without asking the Mac again. Clocks stay whole.
+  const byRepo = {};
+  if (perRepo && repos.length > 1) {
+    for (const tile of shown) {
+      const repo = repos.find((x) => x.id === tile.id);
+      if (!repo) continue;
+      const one = buildSnapshot({ repos: [repo], receipts: receipts.filter((r) => receiptRepo(r) === repo.id), now, alive, by, board, perRepo: false });
+      byRepo[repo.id] = { ticker: one.ticker, steps: one.steps, stations: one.stations, route: one.route, feed: one.feed.slice(0, 10), clocks: one.clocks };
+    }
+  }
+
   return {
     v: 1,
     at: new Date(now).toISOString(),
@@ -394,6 +420,7 @@ function buildSnapshot({ repos, receipts = [], now = Date.now(), alive = () => f
     clocks,
     lights: lightList,
     feed: feed.slice(0, 15).map((f) => ({ at: new Date(f.t).toISOString(), tag: f.tag, repo: f.repo, text: f.text })),
+    byRepo,
   };
 }
 
@@ -519,6 +546,10 @@ function selfTest() {
   assert.deepStrictEqual(s.stations, { in: 1, sorted: 1, build: 1, check: 1, merge: 1, live: 4 });
   assert.strictEqual(s.repos.find((r) => r.id === "telechurch").mergedToday, 4, "every Telechurch receipt counts on its tile, however it names the repo");
   assert.ok(!s.repos.some((r) => r.id === "quiet-repo"), "a repo with nothing to show has no tile");
+  assert.ok(s.steps.today >= receipts.length, "every checker receipt is a step on the chart, so a belt reset cannot blank the day");
+  assert.ok(s.byRepo.telechurch && s.byRepo["refer-script-factory"], "one picture per repo with a tile");
+  assert.strictEqual(s.byRepo.telechurch.ticker.mergedToday + s.byRepo["refer-script-factory"].ticker.mergedToday, s.ticker.mergedToday, "the repos add up to the whole");
+  assert.strictEqual(s.byRepo["refer-script-factory"].ticker.onBelt, 0);
   assert.strictEqual(s.route[0].station, "check", "what is moving comes first");
   assert.ok(s.route.length <= 8);
   assert.strictEqual(s.lights.find((l) => l.id === "pr-check").state, "findings", "exit 1 is a station reporting findings, not a broken one");
@@ -533,7 +564,8 @@ function selfTest() {
   assert.strictEqual(s.lights.find((l) => l.id === "pages-follow").state, "late", "40 minutes on a 10-minute clock");
   assert.strictEqual(s.lights.find((l) => l.id === "board").state, "ok");
   assert.strictEqual(s.steps.hours.length, 24);
-  assert.strictEqual(s.steps.hours.reduce((a, b) => a + b, 0), records.filter((r) => now - at(r) < 24 * HOUR && at(r) >= Math.floor(now / HOUR) * HOUR - 23 * HOUR).length);
+  const inDay = (r) => at(r) <= now && at(r) >= Math.floor(now / HOUR) * HOUR - 23 * HOUR;
+  assert.strictEqual(s.steps.hours.reduce((a, b) => a + b, 0), records.filter(inDay).length + receipts.filter(inDay).length, "belt lines and checker receipts, the last 24 hours");
   const text = JSON.stringify(s);
   assert.ok(!/\/Users\//.test(text), "no machine path leaves this host");
   assert.ok(s.feed.length > 0 && s.feed.length <= 15);
