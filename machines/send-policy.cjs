@@ -39,6 +39,7 @@ const path = require("path");
 
 const MAX_SENT = 2;
 const PROBE_AFTER = 6;
+const CREDIT_MS = 5 * 60 * 1000;
 const PROBE_EVERY_MS = 6 * 60 * 60 * 1000;
 
 /** The fault a job is about, whatever day it was filed. */
@@ -65,11 +66,26 @@ function endedOnLimit(session, limitRe, projects) {
   return false;
 }
 
+/** When this session last wrote to its transcript, or null. */
+function endedAt(session, projects) {
+  try {
+    for (const d of fs.readdirSync(projects)) {
+      const f = path.join(projects, d, `${session}.jsonl`);
+      if (fs.existsSync(f)) return fs.statSync(f).mtimeMs;
+    }
+  } catch {
+    /* unknown */
+  }
+  return null;
+}
+
 /**
  * @param records  the belt, oldest first
  * @param o.isDone(record)      is this belt item finished
  * @param o.alive(session)      is this session still working
  * @param o.onLimit(session)    did the account end it
+ * @param o.closedAt(record)    when the belt item was finished (ms, null: unknown)
+ * @param o.endedAt(session)    when the session last did anything (ms, null: unknown)
  */
 function sendPolicy(records, o) {
   const byId = new Map();
@@ -88,7 +104,12 @@ function sendPolicy(records, o) {
     lastSentAt = Math.max(lastSentAt, at);
     const item = byId.get(String(r.subject));
     if (item && o.isDone(item)) {
-      ended.push({ at, finished: true });
+      // Credit only for a job closed while the session was on it. On 2026-12-14
+      // seven false alarms were closed by hand and read as seven sessions that
+      // had finished, which opened every seat.
+      const closed = o.closedAt ? o.closedAt(item) : null;
+      const until = (o.endedAt && o.endedAt(d.session)) || at + 60 * 60 * 1000;
+      if (!o.closedAt || (closed && closed >= at && closed <= until + CREDIT_MS)) ended.push({ at, finished: true });
       continue;
     }
     if (o.alive(d.session) || o.onLimit(d.session)) continue;
@@ -112,7 +133,7 @@ function sendPolicy(records, o) {
   };
 }
 
-module.exports = { sendPolicy, jobKey, endedOnLimit, MAX_SENT, PROBE_AFTER, PROBE_EVERY_MS };
+module.exports = { sendPolicy, jobKey, endedOnLimit, endedAt, MAX_SENT, PROBE_AFTER, PROBE_EVERY_MS };
 
 if (require.main === module) {
   if (!process.argv.includes("--self-test")) {
@@ -144,6 +165,9 @@ if (require.main === module) {
   check("one proof goes out after the wait", run(six).seats(3, T0 + 12 * 3600000) === 1);
   check("no seat is invented when the Mac is full", run(six).seats(0, T0 + 12 * 3600000) === 0);
   check("one finished job opens every seat", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)]).seats(3, T0 + 8 * 3600000) === 3);
+  const byHand = { closedAt: () => T0 + 50 * 3600000, endedAt: () => T0 + 7.5 * 3600000 };
+  check("a job closed later by somebody else is no credit to the session", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], byHand).nothingFinishes);
+  check("a job closed while the session worked is", !run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], { ...byHand, closedAt: () => T0 + 7.2 * 3600000 }).nothingFinishes);
   console.log(bad ? `send-policy: ${bad} FAILED` : "send-policy: self-test passed");
   process.exit(bad ? 1 : 0);
 }

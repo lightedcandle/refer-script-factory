@@ -388,10 +388,10 @@ const queue = (() => {
 // TWO THINGS ARE ASKED OF EACH ENTRY THAT THE WATCHER DOES NOT KNOW: has this
 // job already come back unfinished twice (send-policy.cjs), and does this repo
 // have a chain that will take it (below). Neither re-orders the list.
-const { sendPolicy, endedOnLimit, jobKey } = require("./send-policy.cjs");
+const { sendPolicy, endedOnLimit, endedAt, jobKey } = require("./send-policy.cjs");
 const { LIMIT_RE } = require("./account-budget.cjs");
 const { PROJECTS } = require("./session-life.cjs");
-const policy = sendPolicy(records, { isDone, alive, onLimit: (s) => endedOnLimit(s, LIMIT_RE, PROJECTS) });
+const policy = sendPolicy(records, { isDone, alive, onLimit: (s) => endedOnLimit(s, LIMIT_RE, PROJECTS), endedAt: (s) => endedAt(s, PROJECTS), closedAt: (r) => Date.parse((IX.closedBy.get(String(r.id)) || {}).run || "") || null });
 const heldBack = [];
 const skipped = [];
 const waiting = [];
