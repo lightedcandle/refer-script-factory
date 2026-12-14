@@ -288,6 +288,12 @@ const MANIFEST = {
     },
   },
   "session-belt.cjs": { args: ["--dry", "--json"], exit: 0, why: "lists the sessions alive in the fixture repo from their transcripts and writes nothing under --dry; a fixture has no transcript directory of its own, so the list is empty and the exit is clean - an empty repo is healthy" },
+  "send-policy.cjs": {
+    // Drives the twice rule, the one-fault key and the proof seat; reads no belt.
+    args: ["--self-test"],
+    exit: 0,
+    expect: (out) => out.includes("send-policy: self-test passed"),
+  },
   "session-life.cjs": { args: [], exit: 0, why: "library - the one definition of whether a dispatched agent is still alive" },
   "triage.cjs": { args: ["--list"], exit: 0, why: "lists what is awaiting judgement" },
   "triggers.cjs": { args: [], exit: 0, why: "library - where trigger declarations live and what the schedule state is called" },
