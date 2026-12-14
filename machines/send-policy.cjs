@@ -111,6 +111,7 @@ function sendPolicy(records, o) {
       if (r.subject === "*") {
         sent = new Map();
         ended = [];
+        starts = [];
         lastSentAt = 0;
       } else sent.delete(jobKey(r.subject));
       continue;
@@ -197,6 +198,7 @@ if (require.main === module) {
   check("a session that answered is not a refusal and proves sessions work", (() => { const p = run([...six, said("f", "s5", "passed")]); return !p.nothingFinishes && p.sentFor("f").length === 0; })());
   check("a session that ended unfinished still is", run([job("a"), sent("a", "s1"), said("a", "s1", "unfinished"), sent("a", "s2"), said("a", "s2", "unfinished")]).held("a"));
   check("a resend of * starts every count again", (() => { const p = run([...six, sent("a", "x2", 6), { subject: "*", resend: true }]); return !p.held("a") && !p.nothingFinishes; })());
+  check("and the day's number with them", run([...twelve, { subject: "*", resend: true }]).seats(3, T0 + 13 * 3600000) === 1);
   const byHand = { closedAt: () => T0 + 50 * 3600000, endedAt: () => T0 + 7.5 * 3600000 };
   check("a job closed later by somebody else is no credit to the session", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], byHand).nothingFinishes);
   check("a job closed while the session worked is", !run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], { ...byHand, closedAt: () => T0 + 7.2 * 3600000 }).nothingFinishes);
