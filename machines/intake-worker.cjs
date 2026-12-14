@@ -384,6 +384,15 @@ const queue = (() => {
 // TAKEN IN THE ORDER IT WAS WRITTEN. There is no sort here and there must not
 // be one: the watcher computed rank, band and priority for every entry, and a
 // second opinion applied at the door would make those numbers decorative.
+//
+// TWO THINGS ARE ASKED OF EACH ENTRY THAT THE WATCHER DOES NOT KNOW: has this
+// job already come back unfinished twice (send-policy.cjs), and does this repo
+// have a chain that will take it (below). Neither re-orders the list.
+const { sendPolicy, endedOnLimit, jobKey } = require("./send-policy.cjs");
+const { LIMIT_RE } = require("./account-budget.cjs");
+const { PROJECTS } = require("./session-life.cjs");
+const policy = sendPolicy(records, { isDone, alive, onLimit: (s) => endedOnLimit(s, LIMIT_RE, PROJECTS) });
+const heldBack = [];
 const skipped = [];
 const waiting = [];
 for (const entry of queue.ready) {
@@ -408,7 +417,43 @@ for (const entry of queue.ready) {
 // why a busy belt is sending nothing.
 const beltEligible = records.filter(pullable).length;
 
-const picks = waiting.slice(0, room);
+// THE REPO'S OWN CHAIN COMES FIRST (operator, 2026-12-14). A repo that can do a
+// job with scripts and one short thinking call offers a runner at CHAIN_RUNNER.
+// Asked `--offer` with the waiting ids on stdin, in order, it answers one JSON
+// object: { take: id|null, wait: [ids] }. `take` starts now. `wait` are the
+// chain's too, and it is busy or has answered them: no session is spent on one.
+// Every other id is not the chain's, or it tried and could not, and a full
+// session has it. A chain run holds its card by a lease and takes no seat. A
+// repo without the file, or whose runner fails to answer, is dispatched exactly
+// as before.
+const CHAIN_RUNNER = path.join(ROOT, "tools/factory/chain-belt.cjs");
+const offer = (() => {
+  if (SELF_TEST || !waiting.length || !fs.existsSync(CHAIN_RUNNER)) return { take: null, wait: [] };
+  const r = spawnSync(process.execPath, [CHAIN_RUNNER, "--offer", ...(DRY ? ["--dry"] : [])], { cwd: ROOT, encoding: "utf8", timeout: 60000, windowsHide: true, input: JSON.stringify(waiting.map((w) => String(w.r.id))) });
+  try {
+    const a = JSON.parse(r.stdout);
+    return { take: a.take || null, wait: Array.isArray(a.wait) ? a.wait.map(String) : [] };
+  } catch {
+    return { take: null, wait: [], error: String((r.error && r.error.message) || r.stderr || `exit ${r.status}`).split("\n")[0].slice(0, 200) };
+  }
+})();
+const chainPick = waiting.find((w) => String(w.r.id) === offer.take) || null;
+const chainWaiting = waiting.filter((w) => w !== chainPick && offer.wait.includes(String(w.r.id))).map((w) => String(w.r.id));
+// Held means held from FULL SESSIONS: a job refused twice by them may still be
+// one the chain has never been asked about. Listed once per fault, however many
+// days it was filed again.
+const notChain = waiting.filter((w) => w !== chainPick && !chainWaiting.includes(String(w.r.id)));
+const forSessions = notChain.filter((w) => !policy.held(String(w.r.id)));
+for (const w of notChain) {
+  const id = String(w.r.id);
+  if (!policy.held(id)) continue;
+  const job = jobKey(id);
+  const seen = heldBack.find((h) => h.job === job);
+  if (seen) seen.filed.push(id);
+  else heldBack.push({ job, rank: w.rank, title: String(w.r.title || w.r.claim || "").slice(0, 200), sent: policy.sentFor(id), filed: [id] });
+}
+const seats = policy.seats(room, now);
+const picks = forSessions.slice(0, seats);
 
 // WHAT A RECORD SAYS ABOUT ITSELF, IN WHATEVER FIELDS IT HAPPENS TO CARRY.
 //
@@ -852,6 +897,24 @@ if (SELF_TEST) {
   const tail = skipped ? ` (${skipped} NOT DRIVEN - see SKIP above)` : "";
   console.log(failed ? `\nintake-worker self-test: ${failed} FAILED${tail}` : `\nintake-worker self-test: all passed${tail}`);
   process.exit(failed ? 1 : 0);
+}
+
+let chainStarted = null;
+if (DISPATCH_ALLOWED && chainPick) {
+  const id = String(chainPick.r.id);
+  const stem = `chain-${id.replace(/[^a-z0-9._-]/gi, "_").slice(0, 70)}`;
+  fs.mkdirSync(DISPATCH_LOGS, { recursive: true });
+  // The runner stamps its own lease on the belt before it does anything else,
+  // and ends it itself; a lease that is never ended runs out by its own date.
+  const s = require("./platform.cjs").startDetached({
+    exe: process.execPath,
+    argv: [CHAIN_RUNNER, "--run", id],
+    cwd: ROOT,
+    logPath: path.join(DISPATCH_LOGS, `${stem}.log`),
+    errPath: path.join(DISPATCH_LOGS, `${stem}.err.txt`),
+    pidPath: path.join(DISPATCH_LOGS, `${stem}.pid`),
+  });
+  chainStarted = { id, pid: s.pid || null, error: s.pid ? null : s.error || "no pid" };
 }
 
 let started = [];
@@ -1327,6 +1390,10 @@ const report = {
     emptyBecause: queue.emptyBecause || null,
   },
   dry: DRY,
+  chain: { runner: fs.existsSync(CHAIN_RUNNER), picked: chainPick ? String(chainPick.r.id) : null, started: chainStarted, waitingForIt: chainWaiting, error: offer.error || null },
+  // Sent twice, came back unfinished twice: listed here, not sent.
+  heldBack,
+  sessions: { seats, nothingFinishes: policy.nothingFinishes, nextProbeAt: policy.nextProbeAt ? new Date(policy.nextProbeAt).toISOString() : null },
   selected: picks.map((p) => ({ id: p.r.id, hasRecommendation: !!p.advice, waitedHours: Math.round((now - p.at) / MS.h) })),
   // Only the ones still running when they were checked. A pid is not a start.
   dispatched: DO_DISPATCH ? started : [],
@@ -1363,6 +1430,10 @@ const report = {
 if (!DRY) {
   fs.mkdirSync(CTX, { recursive: true });
   fs.writeFileSync(path.join(CTX, "intake-worker.json"), JSON.stringify(report, null, 2) + "\n");
+  fs.writeFileSync(
+    path.join(CTX, "belt-held.json"),
+    JSON.stringify({ at: report.checkedAt, rule: "sent twice, unfinished twice: not sent again until a belt record with this subject carries resend: true", count: heldBack.length, held: heldBack }, null, 2) + "\n",
+  );
   if (picks.length) fs.writeFileSync(path.join(CTX, "intake-brief.txt"), picks.map(brief).join("\n\n" + "-".repeat(70) + "\n\n"), "utf8");
 }
 
@@ -1374,6 +1445,9 @@ if (JSON_OUT) {
   // only on failure makes silence ambiguous.
   console.log(`  ready-list  ${queue.state.toUpperCase()} - ${queue.why}`);
   for (const s of skipped) console.log(`  skipped  ${s.id} - ${s.why}`);
+  for (const h of heldBack) console.log(`  held  ${h.job} - sent ${h.sent.length} times and never finished${h.filed.length > 1 ? `, filed ${h.filed.length} times` : ""}; listed in belt-held.json`);
+  if (chainPick) console.log(`  chain  ${chainPick.r.id}${chainStarted ? (chainStarted.pid ? ` (pid ${chainStarted.pid})` : ` DID NOT START - ${chainStarted.error}`) : " would be taken"}`);
+  if (policy.nothingFinishes) console.log(`  full sessions are on proof - the last ones all ended with their jobs open; ${seats} may start now, the next after ${new Date(policy.nextProbeAt).toISOString()}`);
   for (const p of picks) console.log(`  would dispatch  ${p.r.id}${p.advice ? "" : "   (no recommendation - it would have to work one out)"}`);
   if (!picks.length) {
     // FIVE DIFFERENT MORNINGS THAT ALL LOOK LIKE AN IDLE DOOR. Refused, full,
@@ -1382,6 +1456,7 @@ if (JSON_OUT) {
     // a clean result before.
     if (queue.state !== "fresh") console.log(`  REFUSED - nothing dispatched, because the list this door drains is ${queue.state}. Run the watcher.`);
     else if (!room) console.log("  belt is full");
+    else if (!seats) console.log("  no full session sent - they are on proof (above)");
     else if (queue.emptyBecause) console.log(`  nothing offered - ${queue.emptyBecause}`);
     else if (beltEligible) console.log(`  nothing offered - ${beltEligible} contract(s) here are eligible and the watcher put none of them on the ready-list. This door pulls what it is given and never chooses for itself.`);
     else {
