@@ -420,7 +420,8 @@ const beltEligible = records.filter(pullable).length;
 // THE REPO'S OWN CHAIN COMES FIRST (operator, 2026-12-14). A repo that can do a
 // job with scripts and one short thinking call offers a runner at CHAIN_RUNNER.
 // Asked `--offer` with the waiting ids on stdin, in order, it answers one JSON
-// object: { take: id|null, wait: [ids] }. `take` starts now. `wait` are the
+// object: { take: id|null, wait: [ids], hold: [{ id, why }] }. `hold` are jobs
+// nobody on this machine can do, listed with the reason. `take` starts now. `wait` are the
 // chain's too, and it is busy or has answered them: no session is spent on one.
 // Every other id is not the chain's, or it tried and could not, and a full
 // session has it. A chain run holds its card by a lease and takes no seat. A
@@ -428,13 +429,13 @@ const beltEligible = records.filter(pullable).length;
 // as before.
 const CHAIN_RUNNER = path.join(ROOT, "tools/factory/chain-belt.cjs");
 const offer = (() => {
-  if (SELF_TEST || !waiting.length || !fs.existsSync(CHAIN_RUNNER)) return { take: null, wait: [] };
+  if (SELF_TEST || !waiting.length || !fs.existsSync(CHAIN_RUNNER)) return { take: null, wait: [], hold: [] };
   const r = spawnSync(process.execPath, [CHAIN_RUNNER, "--offer", ...(DRY ? ["--dry"] : [])], { cwd: ROOT, encoding: "utf8", timeout: 60000, windowsHide: true, input: JSON.stringify(waiting.map((w) => String(w.r.id))) });
   try {
     const a = JSON.parse(r.stdout);
-    return { take: a.take || null, wait: Array.isArray(a.wait) ? a.wait.map(String) : [] };
+    return { take: a.take || null, wait: Array.isArray(a.wait) ? a.wait.map(String) : [], hold: Array.isArray(a.hold) ? a.hold : [] };
   } catch {
-    return { take: null, wait: [], error: String((r.error && r.error.message) || r.stderr || `exit ${r.status}`).split("\n")[0].slice(0, 200) };
+    return { take: null, wait: [], hold: [], error: String((r.error && r.error.message) || r.stderr || `exit ${r.status}`).split("\n")[0].slice(0, 200) };
   }
 })();
 const chainPick = waiting.find((w) => String(w.r.id) === offer.take) || null;
@@ -443,14 +444,16 @@ const chainWaiting = waiting.filter((w) => w !== chainPick && offer.wait.include
 // one the chain has never been asked about. Listed once per fault, however many
 // days it was filed again.
 const notChain = waiting.filter((w) => w !== chainPick && !chainWaiting.includes(String(w.r.id)));
-const forSessions = notChain.filter((w) => !policy.held(String(w.r.id)));
+const cannot = new Map(offer.hold.map((h) => [String(h.id), String(h.why)]));
+const isHeld = (id) => policy.held(id) || cannot.has(id);
+const forSessions = notChain.filter((w) => !isHeld(String(w.r.id)));
 for (const w of notChain) {
   const id = String(w.r.id);
-  if (!policy.held(id)) continue;
+  if (!isHeld(id)) continue;
   const job = jobKey(id);
   const seen = heldBack.find((h) => h.job === job);
   if (seen) seen.filed.push(id);
-  else heldBack.push({ job, rank: w.rank, title: String(w.r.title || w.r.claim || "").slice(0, 200), sent: policy.sentFor(id), filed: [id] });
+  else heldBack.push({ job, rank: w.rank, title: String(w.r.title || w.r.claim || "").slice(0, 200), sent: policy.sentFor(id), why: cannot.get(id) || `sent ${policy.sentFor(id).length} times and never finished`, filed: [id] });
 }
 const seats = policy.seats(room, now);
 const picks = forSessions.slice(0, seats);
@@ -1016,7 +1019,14 @@ if (DISPATCH_ALLOWED && picks.length) {
       // own; otherwise the belt's work is unclassified judgement, which routes
       // to opus. PLAN-LEARNING-001, defect 7.
       const model = String((p.r && p.r.model) || process.env.REFER_DISPATCH_MODEL || "opus");
-      const argv = ["-p", "--session-id", session, "--model", model, "--permission-mode", "acceptEdits", pointer];
+      // A repo may run its own sessions (operator, 2026-12-14: "Yes, allow it" -
+      // belt sessions run the project's tools and send work to the checker, and
+      // still cannot publish, delete, change the database or touch passwords).
+      // Its runner starts the session in a locked box and sends the work on from
+      // outside it. The session id is ours, so liveness is read as ever.
+      const SESSION_RUNNER = path.join(ROOT, "tools/factory/belt-session.cjs");
+      const boxed = process.platform === "darwin" && fs.existsSync(SESSION_RUNNER);
+      const argv = boxed ? [SESSION_RUNNER, "--run", String(p.r.id), "--session", session, "--model", model] : ["-p", "--session-id", session, "--model", model, "--permission-mode", "acceptEdits", pointer];
       // WINDOWS OFFERS A DISPATCHER TWO BAD SHAPES AND ONE GOOD ONE, and this
       // machine shipped both bad ones before the operator's third report.
       //
@@ -1088,7 +1098,7 @@ if (DISPATCH_ALLOWED && picks.length) {
           failedToStart.push({ id: p.r.id, label, why: "claude was not found on PATH, /opt/homebrew/bin, /usr/local/bin, ~/.local/bin or ~/.claude/local" });
           continue;
         }
-        const started_ = require("./platform.cjs").startDetached({ exe: CLAUDE_EXE, argv, cwd: ROOT, logPath, errPath, pidPath });
+        const started_ = require("./platform.cjs").startDetached({ exe: boxed ? process.execPath : CLAUDE_EXE, argv, cwd: ROOT, logPath, errPath, pidPath });
         if (!started_.pid) {
           failedToStart.push({ id: p.r.id, label, why: `the launcher wrote no pid (${started_.error || "no reason given"})` });
           continue;
@@ -1432,7 +1442,7 @@ if (!DRY) {
   fs.writeFileSync(path.join(CTX, "intake-worker.json"), JSON.stringify(report, null, 2) + "\n");
   fs.writeFileSync(
     path.join(CTX, "belt-held.json"),
-    JSON.stringify({ at: report.checkedAt, rule: "sent twice, unfinished twice: not sent again until a belt record with this subject carries resend: true", count: heldBack.length, held: heldBack }, null, 2) + "\n",
+    JSON.stringify({ at: report.checkedAt, rule: "sent twice and unfinished twice, or nobody here can do it: not sent until a belt record with this subject carries resend: true", count: heldBack.length, held: heldBack }, null, 2) + "\n",
   );
   if (picks.length) fs.writeFileSync(path.join(CTX, "intake-brief.txt"), picks.map(brief).join("\n\n" + "-".repeat(70) + "\n\n"), "utf8");
 }
@@ -1445,7 +1455,7 @@ if (JSON_OUT) {
   // only on failure makes silence ambiguous.
   console.log(`  ready-list  ${queue.state.toUpperCase()} - ${queue.why}`);
   for (const s of skipped) console.log(`  skipped  ${s.id} - ${s.why}`);
-  for (const h of heldBack) console.log(`  held  ${h.job} - sent ${h.sent.length} times and never finished${h.filed.length > 1 ? `, filed ${h.filed.length} times` : ""}; listed in belt-held.json`);
+  for (const h of heldBack) console.log(`  held  ${h.job} - ${h.why}${h.filed.length > 1 ? `, filed ${h.filed.length} times` : ""}; listed in belt-held.json`);
   if (chainPick) console.log(`  chain  ${chainPick.r.id}${chainStarted ? (chainStarted.pid ? ` (pid ${chainStarted.pid})` : ` DID NOT START - ${chainStarted.error}`) : " would be taken"}`);
   if (policy.nothingFinishes) console.log(`  full sessions are on proof - the last ones all ended with their jobs open; ${seats} may start now, the next after ${new Date(policy.nextProbeAt).toISOString()}`);
   for (const p of picks) console.log(`  would dispatch  ${p.r.id}${p.advice ? "" : "   (no recommendation - it would have to work one out)"}`);
