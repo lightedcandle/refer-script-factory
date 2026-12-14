@@ -28,8 +28,14 @@
  *             session goes out per PROBE_EVERY_MS until one closes its job.
  *             Without it, two hundred waiting jobs would each still cost two.
  *
+ * AND A PACE. One full session at a time and DAILY in any 24 hours, so a belt
+ * with two hundred jobs waiting cannot spend a week's allowance in an afternoon.
+ * (Operator's release of 2026-12-14 was asked to be gradual.)
+ *
  * TO SEND A HELD JOB AGAIN, put a record on the belt whose `subject` is its id
  * and which carries `"resend": true`. Only what was sent after it is counted.
+ * A subject of "*" starts every count again: for the day the sessions
+ * themselves were what was broken, and have been mended.
  *
  *   node machines/send-policy.cjs --self-test
  */
@@ -38,6 +44,7 @@ const fs = require("fs");
 const path = require("path");
 
 const MAX_SENT = 2;
+const DAILY = 12;
 const PROBE_AFTER = 6;
 const CREDIT_MS = 5 * 60 * 1000;
 const PROBE_EVERY_MS = 6 * 60 * 60 * 1000;
@@ -91,17 +98,33 @@ function sendPolicy(records, o) {
   const byId = new Map();
   for (const r of records) if (r.id) byId.set(String(r.id), r);
   let sent = new Map();
-  const ended = [];
+  let ended = [];
   let lastSentAt = 0;
+  let starts = [];
+  let working = 0;
+  // What a session itself said when it finished: a change waiting on its pull
+  // request, or a job looked into and answered, is a session that did its work.
+  const answered = new Map();
+  for (const r of records) if (r.box && r.box.session && r.box.result !== "unfinished") answered.set(String(r.box.session), r.box.result);
   for (const r of records) {
     if (r.resend === true && r.subject) {
-      sent.delete(jobKey(r.subject));
+      if (r.subject === "*") {
+        sent = new Map();
+        ended = [];
+        lastSentAt = 0;
+      } else sent.delete(jobKey(r.subject));
       continue;
     }
     const d = r.dispatch;
     if (!d || d.via !== "auto" || r.source !== "intake-worker" || isLease(d.session)) continue;
     const at = Date.parse(d.at || r.run || "") || 0;
     lastSentAt = Math.max(lastSentAt, at);
+    starts.push(at);
+    if (o.alive(d.session)) working++;
+    if (answered.has(String(d.session))) {
+      ended.push({ at, finished: true });
+      continue;
+    }
     const item = byId.get(String(r.subject));
     if (item && o.isDone(item)) {
       // Credit only for a job closed while the session was on it. On 2026-12-14
@@ -126,14 +149,16 @@ function sendPolicy(records, o) {
     nothingFinishes,
     /** How many full sessions may start now, out of the seats that are free. */
     seats(room, now) {
-      if (!nothingFinishes) return room;
-      return now - lastSentAt >= PROBE_EVERY_MS ? Math.min(1, room) : 0;
+      const today = starts.filter((at) => now - at < 24 * 60 * 60 * 1000).length;
+      if (working || today >= DAILY) return 0;
+      if (nothingFinishes && now - lastSentAt < PROBE_EVERY_MS) return 0;
+      return Math.min(1, room);
     },
     nextProbeAt: nothingFinishes ? lastSentAt + PROBE_EVERY_MS : null,
   };
 }
 
-module.exports = { sendPolicy, jobKey, endedOnLimit, endedAt, MAX_SENT, PROBE_AFTER, PROBE_EVERY_MS };
+module.exports = { sendPolicy, jobKey, endedOnLimit, endedAt, MAX_SENT, DAILY, PROBE_AFTER, PROBE_EVERY_MS };
 
 if (require.main === module) {
   if (!process.argv.includes("--self-test")) {
@@ -164,7 +189,14 @@ if (require.main === module) {
   check("six unfinished in a row shuts the seats", run(six).nothingFinishes && run(six).seats(3, T0 + 6 * 3600000) === 0);
   check("one proof goes out after the wait", run(six).seats(3, T0 + 12 * 3600000) === 1);
   check("no seat is invented when the Mac is full", run(six).seats(0, T0 + 12 * 3600000) === 0);
-  check("one finished job opens every seat", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)]).seats(3, T0 + 8 * 3600000) === 3);
+  check("one finished job ends the proof", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)]).seats(3, T0 + 8 * 3600000) === 1);
+  check("one full session at a time", run([job("a"), sent("a", "s1", 0)], { alive: () => true }).seats(3, T0) === 0);
+  const twelve = Array.from({ length: 12 }, (_, i) => [{ ...job(`t${i}`), done: true }, sent(`t${i}`, `u${i}`, i)]).flat();
+  check("twelve in a day is the day's number", run(twelve).seats(3, T0 + 13 * 3600000) === 0 && run(twelve).seats(3, T0 + 25 * 3600000) === 1);
+  const said = (id, session, result) => ({ subject: id, box: { session, result } });
+  check("a session that answered is not a refusal and proves sessions work", (() => { const p = run([...six, said("f", "s5", "passed")]); return !p.nothingFinishes && p.sentFor("f").length === 0; })());
+  check("a session that ended unfinished still is", run([job("a"), sent("a", "s1"), said("a", "s1", "unfinished"), sent("a", "s2"), said("a", "s2", "unfinished")]).held("a"));
+  check("a resend of * starts every count again", (() => { const p = run([...six, sent("a", "x2", 6), { subject: "*", resend: true }]); return !p.held("a") && !p.nothingFinishes; })());
   const byHand = { closedAt: () => T0 + 50 * 3600000, endedAt: () => T0 + 7.5 * 3600000 };
   check("a job closed later by somebody else is no credit to the session", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], byHand).nothingFinishes);
   check("a job closed while the session worked is", !run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], { ...byHand, closedAt: () => T0 + 7.2 * 3600000 }).nothingFinishes);
