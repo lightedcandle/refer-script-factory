@@ -24,7 +24,9 @@ import org.json.JSONObject;
  *
  * {@link #isJoined()} is the relay's only question. While it is false the
  * relay checks every 8 seconds as before, so a dead line costs calls, never
- * a missed text. Reconnects by itself, waiting 5 s doubling to 60 s.
+ * a missed text. Repairs itself, waiting 5 s doubling to 60 s, whatever
+ * broke it: the line dropping, the server refusing the join, or the join
+ * going unanswered for 20 s. It never settles for the 8-second fallback.
  */
 final class WakeLine {
     interface Listener {
@@ -33,6 +35,7 @@ final class WakeLine {
 
     private static final String TAG = "AllianceWakeLine";
     private static final long HEARTBEAT_MS = 25000L;
+    private static final long JOIN_TIMEOUT_MS = 20000L;
 
     private final String url;
     private final String apikey;
@@ -46,6 +49,7 @@ final class WakeLine {
     private volatile boolean joined;
     private volatile boolean stopped;
     private volatile String joinRef = "";
+    private volatile long joinSentAt = 0L;
     private long backoffMs = 5000L;
     private Thread heartbeat;
 
@@ -126,9 +130,11 @@ final class WakeLine {
                     .put("payload", new JSONObject().put("config", config).put("access_token", apikey))
                     .put("ref", joinRef)
                     .put("join_ref", joinRef);
+            joinSentAt = System.currentTimeMillis();
             webSocket.send(message.toString());
         } catch (Exception error) {
             Log.w(TAG, "Join failed", error);
+            webSocket.cancel(); // onFailure -> lost() -> try again
         }
     }
 
@@ -140,13 +146,18 @@ final class WakeLine {
                 String status = message.optJSONObject("payload") != null
                         ? message.optJSONObject("payload").optString("status") : "";
                 joined = "ok".equals(status);
+                joinSentAt = 0L;
                 if (joined) {
                     backoffMs = 5000L;
                     Log.i(TAG, "Listening for wakes on " + topic);
                     // A text queued while the line was down is fetched now.
                     listener.onWake();
                 } else {
+                    // Refused: drop this line so lost() tries again with backoff,
+                    // instead of sitting open and unjoined for good.
                     Log.w(TAG, "Join refused: " + text);
+                    WebSocket current = socket;
+                    if (current != null) current.cancel();
                 }
                 return;
             }
@@ -189,6 +200,14 @@ final class WakeLine {
             try {
                 Thread.sleep(HEARTBEAT_MS);
                 WebSocket current = socket;
+                long sent = joinSentAt;
+                if (current != null && !joined && sent > 0
+                        && System.currentTimeMillis() - sent > JOIN_TIMEOUT_MS) {
+                    Log.w(TAG, "Join unanswered; starting the line again");
+                    joinSentAt = 0L;
+                    current.cancel(); // onFailure -> lost() -> try again
+                    continue;
+                }
                 if (current != null) {
                     JSONObject message = new JSONObject()
                             .put("topic", "phoenix")
