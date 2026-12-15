@@ -27,6 +27,7 @@
     "gate:prove": "node scripts/ci/prove-gate-bites.mjs",
     "gate:pulse-belt": "node scripts/ci/pulse-belt-cycle.mjs",
     "gate:launchd": "node scripts/ci/launchd-dry-run.mjs",
+    "gate:repeat-check": "node scripts/ci/repeat-check-scan.cjs --gate",
     "compile": "tsc -p ./",
     "compile:core": "tsc -p tsconfig.core.json --noEmit",
     "verify:core-boundary": "node scripts/verify/core-boundary.mjs",

@@ -1,0 +1,27 @@
+name: repeat-check
+
+# No new repeat checks (I85, 2026-12-15). Operator: "We need to also make sure
+# our building habits don't go down expensive routes, like the phone check for
+# example that could have been mitigated with the open line wake up on demand
+# and the rooms. I think i had already outlawed repeat checks for this reason."
+# A timer that asks a server on a clock fails here unless its line, or the line
+# above, says why: // repeat-check-ok: <why, how often>
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+jobs:
+  repeat-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: no new repeat checks
+        run: node scripts/ci/repeat-check-scan.cjs --gate

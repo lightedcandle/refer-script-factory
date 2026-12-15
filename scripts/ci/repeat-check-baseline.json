@@ -1,0 +1,11 @@
+{
+  "_what": "Timers that asked a server on a clock when the repeat-check gate began here (2026-12-15, I85; the factory board page asks its own Mac server). Each is owed a move to an open line or a person's action, or a repeat-check-ok mark saying why it must poll. Remove an entry when its spot is fixed.",
+  "spots": [
+    "engine/hive-page.cjs::setInterval(function () {",
+    "machines/build-tracker.cjs::setInterval(function () {",
+    "machines/build-tracker.cjs::setInterval(refreshChat, 10000);",
+    "machines/build-tracker.cjs::setInterval(refreshFacts, 30000);",
+    "machines/build-tracker.cjs::setInterval(refreshPulse, 30000);",
+    "machines/build-tracker.cjs::setInterval(tick, 1000);"
+  ]
+}
