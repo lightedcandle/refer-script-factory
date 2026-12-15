@@ -449,3 +449,18 @@ This maps to the Alliance vocabulary as:
 - `Conversation Intake`: future inbound replies and command parsing.
 - `Personal Link`: future user-specific action URLs sent by text.
 - `STOP Policy`: required guardrail before broad rollout.
+
+## Woken, not asking (0.2.0, I83, 2026-12-15)
+
+The phone used to ask the relay `GET /phone/next` every 8 seconds (~10,000
+server-function calls a day). From 0.2.0 it asks the relay's
+`/phone/realtime` once for where to listen, holds one Supabase Realtime line
+(`WakeLine.java`, OkHttp) on the public broadcast topic it names, and asks
+`/phone/next` only when the database broadcasts `wake` (trigger
+`alliance_sms_outbox_wake_phone` on a queued text), after a text it just sent
+(to drain a backlog), or every 2 minutes as a backup. Whenever the line is
+not joined it asks every 8 seconds as before, so a dead line costs calls,
+never a missed text. The wake carries no number or words.
+
+Install over wireless adb from the Mac after the trigger's migration is
+applied (otherwise texts wait up to 2 minutes for the backup check).
