@@ -141,6 +141,7 @@ final class CloudRelay {
     }
 
     private void loop() {
+        // repeat-check-ok: the pull is woken by the realtime line; it asks on its own only as a safety net - every 2 minutes while the line is joined, and every 8 seconds only while the line is down or not yet joined (the old behaviour, until it repairs).
         while (running) {
             try {
                 if (BridgeConfig.cloudEnabled(context)) {
