@@ -30,6 +30,18 @@ final class CloudRelay {
     private Thread worker;
     private volatile boolean running;
 
+    // I83: woken instead of asking. While the wake line is joined the phone
+    // asks /phone/next only on a wake or every SAFETY_POLL_MS; while it is
+    // down, every cycle (8 s) as before.
+    private static final long CYCLE_MS = 8000L;
+    private static final long REALTIME_RETRY_MS = 600000L;
+    private final Object nap = new Object();
+    private volatile boolean woken = true;
+    private volatile long lastPullAt = 0L;
+    private volatile long safetyPollMs = 120000L;
+    private volatile long realtimeAskedAt = 0L;
+    private WakeLine wakeLine;
+
     private static final class HttpResponse {
         final int status;
         final String body;
@@ -89,10 +101,47 @@ final class CloudRelay {
 
     void stop() {
         running = false;
+        if (wakeLine != null) wakeLine.stop();
+        wakeLine = null;
         if (worker != null) worker.interrupt();
     }
 
+    private void wake() {
+        woken = true;
+        synchronized (nap) {
+            nap.notifyAll();
+        }
+    }
+
+    /** Ask the relay where to listen; once, then every 10 minutes until it answers. */
+    private void ensureWakeLine(long now) {
+        if (wakeLine != null || now - realtimeAskedAt < REALTIME_RETRY_MS) return;
+        realtimeAskedAt = now;
+        try {
+            HttpResponse response = request("GET", "/phone/realtime", null);
+            if (response.status != 200) return;
+            JSONObject config = new JSONObject(response.body);
+            String url = config.optString("url");
+            String apikey = config.optString("apikey");
+            String topic = config.optString("topic");
+            if (url.isEmpty() || apikey.isEmpty() || topic.isEmpty()) return;
+            long poll = config.optLong("safety_poll_ms", 120000L);
+            safetyPollMs = Math.max(30000L, Math.min(600000L, poll));
+            wakeLine = new WakeLine(url, apikey, topic, config.optString("event", "wake"), this::wake);
+            wakeLine.start();
+        } catch (Exception error) {
+            Log.w(TAG, "Wake line not available; asking every cycle", error);
+        }
+    }
+
+    private boolean shouldPull(long now) {
+        if (woken) return true;
+        if (wakeLine == null || !wakeLine.isJoined()) return true;
+        return now - lastPullAt >= safetyPollMs;
+    }
+
     private void loop() {
+        // repeat-check-ok: the pull is woken by the realtime line; it asks on its own only as a safety net - every 2 minutes while the line is joined, and every 8 seconds only while the line is down or not yet joined (the old behaviour, until it repairs).
         while (running) {
             try {
                 if (BridgeConfig.cloudEnabled(context)) {
@@ -103,10 +152,18 @@ final class CloudRelay {
                         }
                     }
 
-                    pullOutbound();
+                    ensureWakeLine(now);
+                    if (shouldPull(now)) {
+                        woken = false;
+                        lastPullAt = now;
+                        // A backlog drains one text a cycle with no wait.
+                        if (pullOutbound()) woken = true;
+                    }
                     pushInbound();
                 }
-                Thread.sleep(8000);
+                synchronized (nap) {
+                    if (!woken) nap.wait(CYCLE_MS);
+                }
             } catch (InterruptedException ignored) {
                 return;
             } catch (Exception error) {
@@ -130,13 +187,14 @@ final class CloudRelay {
         }
     }
 
-    private void pullOutbound() throws Exception {
+    /** True when a job came back, so the loop asks again at once for the next one. */
+    private boolean pullOutbound() throws Exception {
         String body = request("GET", "/phone/next", null).body;
-        if (!body.contains("\"job\"")) return;
+        if (!body.contains("\"job\"")) return false;
 
         String id = jsonString(body, "id");
         String type = jsonString(body, "type");
-        if (id == null) return;
+        if (id == null) return false;
         if (type == null) type = "sms";
 
         long repeatInterval = jsonLong(body, "repeat_interval");
@@ -155,6 +213,7 @@ final class CloudRelay {
             String reason = error.getClass().getSimpleName() + ": " + error.getMessage();
             request("POST", "/phone/report", "{\"id\":\"" + escapeJson(id) + "\",\"status\":\"failed\",\"error\":\"" + escapeJson(reason) + "\"}");
         }
+        return true;
     }
 
     private void registerRhythmicTask(String id, String type, long intervalMs, String body) {
