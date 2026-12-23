@@ -198,7 +198,16 @@ const { accountStarved } = require("./account-budget.cjs");
 const budget = accountStarved(now);
 // Armed, and the account will serve it. Both, because "armed" is about the
 // AutoRun switch and says nothing about whether a session can run.
-const DISPATCH_ALLOWED = DO_DISPATCH && !budget.starved;
+//
+// AND SOMETHING IS KEPT BACK (I109, 2026-12-23). The account serving is not
+// enough: the week's last fifth is for emergencies, so usage-floor.cjs closes
+// this door before the account does. Asked only by a run that could dispatch,
+// and not while the account is already refusing.
+const { usageFloor, askClaude } = require("./usage-floor.cjs");
+const floor = usageFloor({ root: ROOT, now, ask: DO_DISPATCH && !budget.starved ? () => askClaude(CLAUDE_EXE) : null });
+// One rule for both ways out of this door, the chain and a full session.
+const mayDispatch = (armed, account, week) => armed && !account.starved && !week.held;
+const DISPATCH_ALLOWED = mayDispatch(DO_DISPATCH, budget, floor);
 
 if (!fs.existsSync(BELT)) {
   console.error(`intake-worker: no belt in ${ROOT}`);
@@ -846,6 +855,12 @@ if (SELF_TEST) {
   fs.writeFileSync(silent, "");
   const never = crypto.randomUUID();
   const a = lastWords(silent, never);
+  const { decideFloor, STOP_AT } = require("./usage-floor.cjs");
+  const goes = (armed, starved, percent) => mayDispatch(armed, { starved }, decideFloor({ percent, at: now }, now));
+  check("an armed door sends while the week has room", goes(true, false, STOP_AT - 1) === true, STOP_AT - 1);
+  check("and sends nothing once the emergency part is reached", goes(true, false, STOP_AT) === false, STOP_AT);
+  check("a refusing account still holds it on its own", goes(true, true, 0) === false, "starved");
+  check("room in the week never arms a door that is off", goes(false, false, 0) === false, "off");
   check("a silent exit by a session with no transcript says it never began", /never opened a session/.test(a), a);
   check("the sign-in guess is gone - it was never observed on this host", !/not signed in/i.test(a), a);
   check("and no session is sent to run `claude -p` after a cause nothing measured", !/claude -p/.test(a), a);
@@ -1418,7 +1433,9 @@ const report = {
   // out of it - which is the exact failure the refused-list record below was
   // written to end, one cause further along. So the hold is its own field, with
   // the account's own words for why and the instant it lifts.
-  held: budget.starved,
+  held: budget.starved || floor.held,
+  // The week's usage, and whether the part kept for emergencies is reached.
+  floor,
   budget: {
     question: "will the Claude account serve a session started right now?",
     observable: budget.observable,
@@ -1481,6 +1498,7 @@ if (JSON_OUT) {
   // same from outside, and that is the whole family of defect this machine keeps
   // being repaired for.
   if (budget.starved) console.log(`  HELD - ${budget.why}`);
+  else if (floor.held) console.log(`  HELD - ${floor.why}`);
   if (DISPATCH_ALLOWED) {
     // RUNNING is the word now, and it is only printed for a process that was
     // still there when it was looked at. The old line said DISPATCHED the
@@ -1508,6 +1526,7 @@ if (JSON_OUT) {
     // printing "run with --dispatch" there would send somebody to type a flag
     // that changes nothing.
     else if (budget.starved) console.log(`\n  Held, not idle. Brief written to .claude/agent-context/intake-brief.txt; these ${picks.length} go out on the first run after the account is serving again${budget.holdsUntil ? `, which its own message puts at ${new Date(budget.holdsUntil).toISOString()}` : ""}. Nothing has been lost and nothing has been reordered.`);
+    else if (floor.held) console.log(`\n  Held, not idle. These ${picks.length} go out on the first run after the week resets.`);
     else console.log(`\n  Not armed. Brief written to .claude/agent-context/intake-brief.txt; run with --dispatch to start them.`);
   }
 }
