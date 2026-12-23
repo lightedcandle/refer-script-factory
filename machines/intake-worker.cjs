@@ -223,7 +223,7 @@ const records = fs
 // a hand-written copy of a rule that also lives in the board, the manager, the
 // exit worker and the deposit lookup - six copies, which drifted every time the
 // rule changed.
-const { beltIndex } = require("./kind.cjs");
+const { beltIndex, isRecordOnly } = require("./kind.cjs");
 const { deposit: depositRecord } = require("./deposit.cjs");
 
 // ONE PLACE, because this machine deposits from four call sites and each had
@@ -324,6 +324,7 @@ const room = Math.max(0, CAPACITY - onThisMac.length);
 // and the cost of that mistake is an agent taking a decision that was reserved.
 const pullable = (r) =>
   IX.isOpenContract(r) &&
+  !isRecordOnly(r) &&
   !heldByLiveSession(r.id) &&
   String(r.triggers || "") !== "operator" &&
   r.owner !== "operator" &&
@@ -331,6 +332,7 @@ const pullable = (r) =>
 
 const whyNotPullable = (r) => {
   if (!IX.isOpenContract(r)) return "it is no longer an open contract here - closed, retired or re-kinded since the watcher ordered it";
+  if (isRecordOnly(r)) return "it is a board record of work done in its own project thread, not a job";
   if (heldByLiveSession(r.id)) return "a live session is already holding it";
   return "it is addressed to the operator, and those are his by law";
 };

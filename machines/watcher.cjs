@@ -342,7 +342,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { KIND, beltIndex, triageRecord } = require("./kind.cjs");
+const { KIND, beltIndex, triageRecord, isRecordOnly } = require("./kind.cjs");
 const { deposit: depositRecord, depositMany } = require("./deposit.cjs");
 const { repoRootOf, sessionLife, tokenize, PROJECTS } = require("./session-life.cjs");
 const { discoverTriggers, readScheduleState } = require("./triggers.cjs");
@@ -2307,6 +2307,8 @@ function main(lockState) {
     .filter((r) => IX.isOpenContract(r) && !promotedIds.has(String(r.id)))
     // His by law, and never listed for a door to take.
     .filter((r) => String(r.triggers || "") !== "operator" && r.owner !== "operator" && !r.operatorDecision)
+    // A board record of a project thread's work is not a job for this door.
+    .filter((r) => !isRecordOnly(r))
     .filter((r) => !heldByLive(r.id))
     .sort((a, b) => readyTier(a) - readyTier(b) || runAt(a) - runAt(b));
   const intentsFirst = carried.filter(isIntent);

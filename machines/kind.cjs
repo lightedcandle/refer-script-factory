@@ -111,6 +111,15 @@ const selfTerminal = (r) => /^(terminal:.+|closed)$/.test(trig(r));
 const isNoting = (r) => NOTING.test(trig(r));
 
 /**
+ * A card kept so the board counts by the project's I-numbers, for work that
+ * lives in its own project thread ("record only"). It is an open contract to
+ * the board and never work for a door (I109, 2026-12-22): 17 of them stood at
+ * the head of the ready-list, every session sent to one ended without closing
+ * it, and the real job behind them waited three days.
+ */
+const isRecordOnly = (r) => !!(r && r.backfill === true);
+
+/**
  * Read the belt once and answer every question about it from one place.
  *
  * Returns predicates rather than arrays so a caller can ask about a single
@@ -348,4 +357,4 @@ const reasonOf = (r) => {
   return d && d !== headlineOf(r) ? d : "";
 };
 
-module.exports = { KIND, KIND_WORDS, NOTING, HANDLE_LETTER, selfTerminal, isNoting, beltIndex, handleIndex, triageRecord, headlineOf, reasonOf };
+module.exports = { KIND, KIND_WORDS, NOTING, HANDLE_LETTER, selfTerminal, isNoting, isRecordOnly, beltIndex, handleIndex, triageRecord, headlineOf, reasonOf };
