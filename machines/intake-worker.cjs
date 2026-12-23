@@ -396,13 +396,15 @@ const queue = (() => {
 // be one: the watcher computed rank, band and priority for every entry, and a
 // second opinion applied at the door would make those numbers decorative.
 //
-// TWO THINGS ARE ASKED OF EACH ENTRY THAT THE WATCHER DOES NOT KNOW: has this
-// job already come back unfinished twice (send-policy.cjs), and does this repo
-// have a chain that will take it (below). Neither re-orders the list.
-const { sendPolicy, endedOnLimit, endedAt, jobKey } = require("./send-policy.cjs");
+// THREE THINGS ARE ASKED OF EACH ENTRY THAT THE WATCHER DOES NOT KNOW: was the
+// same fault filed again later, has this job already come back unfinished twice
+// (both send-policy.cjs), and does this repo have a chain that will take it
+// (below). Neither re-orders the list.
+const { sendPolicy, repeats, endedOnLimit, endedAt, jobKey } = require("./send-policy.cjs");
 const { LIMIT_RE } = require("./account-budget.cjs");
 const { PROJECTS } = require("./session-life.cjs");
 const policy = sendPolicy(records, { isDone, alive, onLimit: (s) => endedOnLimit(s, LIMIT_RE, PROJECTS), endedAt: (s) => endedAt(s, PROJECTS), closedAt: (r) => Date.parse((IX.closedBy.get(String(r.id)) || {}).run || "") || null });
+const repeatOf = repeats(records, { isDone, isOpen: IX.isOpenContract });
 const heldBack = [];
 const skipped = [];
 const waiting = [];
@@ -416,6 +418,11 @@ for (const entry of queue.ready) {
   }
   if (!pullable(r)) {
     skipped.push({ id, rank, why: whyNotPullable(r) });
+    continue;
+  }
+  const later = repeatOf(r);
+  if (later) {
+    skipped.push({ id, rank, repeatOf: String(later.id), why: `the same fault was filed again as ${later.id}, which ${isDone(later) ? "is finished" : "is the one to send"}` });
     continue;
   }
   waiting.push({ r, advice: adviceOf(r), at: Date.parse(r.run || "") || 0, rank });
@@ -1473,7 +1480,9 @@ if (JSON_OUT) {
   // THE LIST IS NAMED EVERY RUN, whatever it says, because a verdict printed
   // only on failure makes silence ambiguous.
   console.log(`  ready-list  ${queue.state.toUpperCase()} - ${queue.why}`);
-  for (const s of skipped) console.log(`  skipped  ${s.id} - ${s.why}`);
+  for (const s of skipped) if (!s.repeatOf) console.log(`  skipped  ${s.id} - ${s.why}`);
+  const again = skipped.filter((s) => s.repeatOf);
+  if (again.length) console.log(`  repeats  ${again.length} older filing(s) of ${new Set(again.map((s) => s.repeatOf)).size} fault(s) not sent; only the newest of each is. Named in intake-worker.json`);
   for (const h of heldBack) console.log(`  held  ${h.job} - ${h.why}${h.filed.length > 1 ? `, filed ${h.filed.length} times` : ""}; listed in belt-held.json`);
   if (chainPick) console.log(`  chain  ${chainPick.r.id}${chainStarted ? (chainStarted.pid ? ` (pid ${chainStarted.pid})` : ` DID NOT START - ${chainStarted.error}`) : " would be taken"}`);
   if (policy.nothingFinishes) console.log(`  full sessions are on proof - the last ones all ended with their jobs open; ${seats} may start now, the next after ${new Date(policy.nextProbeAt).toISOString()}`);
