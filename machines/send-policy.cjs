@@ -28,6 +28,12 @@
  *             session goes out per PROBE_EVERY_MS until one closes its job.
  *             Without it, two hundred waiting jobs would each still cost two.
  *
+ * THE NEWEST ONLY (I125, 2026-12-23). A fault filed again on a later day is one
+ * job. repeatOf() names the later filing, open or finished, and the door sends
+ * that one alone. On the day this was written 61 of the 183 waiting jobs were
+ * older filings of nine faults. A later filing nobody has accepted as work yet
+ * does not count: skipping for it would leave the fault with nobody.
+ *
  * AND A PACE. One full session at a time and DAILY in any 24 hours, so a belt
  * with two hundred jobs waiting cannot spend a week's allowance in an afternoon.
  * (Operator's release of 2026-12-14 was asked to be gradual.)
@@ -159,7 +165,32 @@ function sendPolicy(records, o) {
   };
 }
 
-module.exports = { sendPolicy, jobKey, endedOnLimit, endedAt, MAX_SENT, DAILY, PROBE_AFTER, PROBE_EVERY_MS };
+/**
+ * Which later filing of the same fault stands in for this one?
+ *
+ * @param o.isDone(record)  is this belt item finished
+ * @param o.isOpen(record)  is it accepted work, still open
+ * @returns (record) => the newest later filing, or null
+ */
+function repeats(records, o) {
+  const newest = new Map();
+  for (const r of records) {
+    const id = String(r.id || "");
+    const key = jobKey(id);
+    const at = Date.parse(r.run || "");
+    // An id with no date on its end is its own job and has no other filings.
+    if (key === id || !at || !(o.isDone(r) || o.isOpen(r))) continue;
+    if (!newest.has(key) || at > newest.get(key).at) newest.set(key, { at, r });
+  }
+  return (r) => {
+    const id = String(r.id || "");
+    const last = jobKey(id) === id ? null : newest.get(jobKey(id));
+    const at = Date.parse(r.run || "");
+    return last && at && last.at > at ? last.r : null;
+  };
+}
+
+module.exports = { sendPolicy, repeats, jobKey, endedOnLimit, endedAt, MAX_SENT, DAILY, PROBE_AFTER, PROBE_EVERY_MS };
 
 if (require.main === module) {
   if (!process.argv.includes("--self-test")) {
@@ -202,6 +233,15 @@ if (require.main === module) {
   const byHand = { closedAt: () => T0 + 50 * 3600000, endedAt: () => T0 + 7.5 * 3600000 };
   check("a job closed later by somebody else is no credit to the session", run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], byHand).nothingFinishes);
   check("a job closed while the session worked is", !run([...six, { ...job("g"), done: true }, sent("g", "s9", 7)], { ...byHand, closedAt: () => T0 + 7.2 * 3600000 }).nothingFinishes);
+  const day = (id, d, over = {}) => ({ ...job(id), run: `2026-12-${d}T00:00:00Z`, ...over });
+  const older = (recs) => repeats(recs, { isDone: (r) => !!r.done, isOpen: (r) => !r.done && !r.unjudged })(recs[0]);
+  const a1 = day("w-20261201", "01");
+  check("an older filing gives way to a later open one", (older([a1, day("w-20261202", "02")]) || {}).id === "w-20261202");
+  check("and to a later finished one", (older([a1, day("w-20261202", "02", { done: true })]) || {}).id === "w-20261202");
+  check("but not to one nobody has accepted yet", older([a1, day("w-20261202", "02", { unjudged: true })]) === null);
+  check("the newest filing is still sent", older([day("w-20261203", "03"), a1]) === null);
+  check("another fault is not a repeat", older([a1, day("x-20261202", "02")]) === null);
+  check("a job with no date on its name is never a repeat", older([day("w", "01"), day("w-20261202", "02")]) === null);
   console.log(bad ? `send-policy: ${bad} FAILED` : "send-policy: self-test passed");
   process.exit(bad ? 1 : 0);
 }
