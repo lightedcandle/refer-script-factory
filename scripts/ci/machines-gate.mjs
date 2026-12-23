@@ -158,6 +158,13 @@ const MANIFEST = {
     why: "every branch of the starved/serving verdict, the three limit wordings and the reset-stamp arithmetic in two zones, on fixed instants - the answer is a property of the code, not of the account",
     expect: (out) => out.includes("account-budget self-test: all passed"),
   },
+  // --self-test: the bare run asks the claude CLI, which a runner does not have.
+  "usage-floor.cjs": {
+    args: ["--self-test"],
+    exit: 0,
+    why: "the usage line as the Mac printed it, both sides of the floor, a stale and a missing reading, and the hourly ask with a stand-in for claude",
+    expect: (out) => out.includes("usage-floor self-test: all passed"),
+  },
   "autonomy-check.cjs": { args: ["--json"], exit: 1, why: "eight conditions, and a fixture meets one - exit 1 is the honest answer" },
   "board-see.cjs": { none: "drives a real browser against a served board; needs puppeteer and a listening server, neither of which exists in a fixture" },
   "board-serve-check.cjs": { none: "its whole purpose is to REVIVE a dead server - it spawns a long-lived process, so there is no read-only form of it" },
