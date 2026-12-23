@@ -205,7 +205,9 @@ const budget = accountStarved(now);
 // and not while the account is already refusing.
 const { usageFloor, askClaude } = require("./usage-floor.cjs");
 const floor = usageFloor({ root: ROOT, now, ask: DO_DISPATCH && !budget.starved ? () => askClaude(CLAUDE_EXE) : null });
-const DISPATCH_ALLOWED = DO_DISPATCH && !budget.starved && !floor.held;
+// One rule for both ways out of this door, the chain and a full session.
+const mayDispatch = (armed, account, week) => armed && !account.starved && !week.held;
+const DISPATCH_ALLOWED = mayDispatch(DO_DISPATCH, budget, floor);
 
 if (!fs.existsSync(BELT)) {
   console.error(`intake-worker: no belt in ${ROOT}`);
@@ -853,6 +855,12 @@ if (SELF_TEST) {
   fs.writeFileSync(silent, "");
   const never = crypto.randomUUID();
   const a = lastWords(silent, never);
+  const { decideFloor, STOP_AT } = require("./usage-floor.cjs");
+  const goes = (armed, starved, percent) => mayDispatch(armed, { starved }, decideFloor({ percent, at: now }, now));
+  check("an armed door sends while the week has room", goes(true, false, STOP_AT - 1) === true, STOP_AT - 1);
+  check("and sends nothing once the emergency part is reached", goes(true, false, STOP_AT) === false, STOP_AT);
+  check("a refusing account still holds it on its own", goes(true, true, 0) === false, "starved");
+  check("room in the week never arms a door that is off", goes(false, false, 0) === false, "off");
   check("a silent exit by a session with no transcript says it never began", /never opened a session/.test(a), a);
   check("the sign-in guess is gone - it was never observed on this host", !/not signed in/i.test(a), a);
   check("and no session is sent to run `claude -p` after a cause nothing measured", !/claude -p/.test(a), a);
