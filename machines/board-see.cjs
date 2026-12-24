@@ -380,7 +380,9 @@ if (!chromium) {
       return m ? Number(m[0]) : null;
     };
     const printed = { contracted: num(".opencount"), triage: num(".triagecount"), leaked: num(".leakcount") };
-    const banner = [...document.querySelectorAll("*")].find((e) => /NOT RECEIVING FROM THE FACTORY/i.test(e.textContent || "") && e.children.length === 0);
+    // The banner itself, never its words. A belt record that quoted them matched a
+    // search of the whole page, and filed this fault daily from 2026-10-14.
+    const banner = document.getElementById("disconnected");
     return {
       rowTotal: rows.length,
       renderedTotal: rows.filter(vis).length,
