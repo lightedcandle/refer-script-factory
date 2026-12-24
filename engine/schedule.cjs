@@ -769,6 +769,8 @@ function fanOut() {
       console.log(`schedule: fan-out -> ${r.repo_id} (${r.path}) exit ${res.status === null ? "timeout" : res.status} in ${took}s`);
       for (const line of lines.slice(0, 6)) console.log(`      ${line}`);
       if (lines.length > 6) console.log(`      ... ${lines.length - 6} more line(s)`);
+      const round = lines.slice(6).find((l) => l.startsWith("schedule: round - "));
+      if (round) console.log(`      ${round}`);
     } catch (err) {
       console.log(`schedule: fan-out -> ${r.repo_id} could not run (${err.message})`);
     }
@@ -782,7 +784,13 @@ if (!due.length) {
 }
 
 console.log(`schedule: tick - ${due.length} due of ${triggers.length}`);
+// The round's own exit: 1 only when a job is BROKEN or could not run. A job that
+// exits 1 to say "I found things" is doing its work, and it is already told
+// apart above (outcomeOf). Until 2026-12-24 both failed the round, so 665 of
+// 1,000 Telechurch rounds read as failed and a real break looked like any other.
 let failed = 0;
+const broken = [];
+const found = [];
 
 for (const st of due) {
   const s = slot(st.id);
@@ -829,6 +837,7 @@ for (const st of due) {
   } catch (err) {
     console.error(`  ${st.id}: ${err.message}`);
     failed++;
+    broken.push(st.id);
     continue;
   }
 
@@ -859,6 +868,7 @@ for (const st of due) {
     s.skips = (s.skips || 0) + 1;
     writeState(state, st.id);
     failed++;
+    broken.push(`${st.id} (skipped)`);
     continue;
   }
   if (!edit.checked) {
@@ -920,9 +930,12 @@ for (const st of due) {
   const took = ((Date.now() - started) / 1000).toFixed(1);
 
   const ok = res.status === 0;
-  if (!ok) failed++;
+  if (s.lastOutcome === "broken") {
+    failed++;
+    broken.push(st.id);
+  } else if (!ok) found.push(st.id);
   const pace = moved && (moved.tightened || moved.relaxed) ? `  ${moved.tightened ? "tightened" : "relaxed"} ${human2(moved.from)} -> ${human2(moved.to)}` : "";
-  console.log(`  ${st.id}: exit ${res.status} in ${took}s${pace}`);
+  console.log(`  ${st.id}: exit ${res.status}${ok ? "" : ` (${s.lastOutcome})`} in ${took}s${pace}`);
 
   // A station's own output is the interesting thing; the clock never
   // paraphrases it. On a fault the whole tail is printed, because a fault
@@ -935,5 +948,9 @@ for (const st of due) {
   }
 }
 
+// One line that names them, printed last so the primary tick can lift it out of
+// a wired repo's output, which it otherwise cuts at six lines.
+if (broken.length || found.length)
+  console.log(`schedule: round - broken: ${broken.join(", ") || "none"}; found something: ${found.join(", ") || "none"}`);
 fanOut();
 process.exit(failed ? 1 : 0);
