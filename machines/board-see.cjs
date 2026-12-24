@@ -43,6 +43,10 @@
  *   node <factory>/machines/board-see.cjs --keep  leave the browser open (debug)
  *
  * Exit 1 when the board is lying to whoever is looking at it.
+ * Exit 2 when this station could not look, or stopped part way through. The
+ * scheduler reads 1 as "found something" and anything else as broken, and from
+ * 2026-12-11 a crash in the clicking exited 1 every day and read as an ordinary
+ * finding (I159, 2026-12-24).
  */
 const fs = require("fs");
 const path = require("path");
@@ -60,6 +64,9 @@ const JSON_OUT = process.argv.includes("--json");
 // answer "what did it look like when that happened" and not enough to become a
 // second problem.
 const KEEP_SNAPS = 64;
+
+// A pane shorter than one row of its own list shows nobody anything.
+const PANE_MIN = 40;
 
 const now = Date.now();
 const stamp = new Date(now).toISOString().replace(/[:.]/g, "-").slice(0, 19);
@@ -180,13 +187,13 @@ function deposit() {
   return n;
 }
 
-function finish(shots) {
+function finish(shots, { blind = false } = {}) {
   const deposited = deposit();
   const report = {
     checkedAt: new Date(now).toISOString(),
     repo: path.basename(ROOT),
     url: URL,
-    looked: !!chromium,
+    looked: !!chromium && !blind,
     found: findings.length,
     deposited,
     snapshots: shots,
@@ -210,7 +217,7 @@ function finish(shots) {
     for (const s of shots) console.log(`  snapshot: ${path.relative(ROOT, s)}`);
     if (deposited) console.log(`  deposited ${deposited}`);
   }
-  process.exit(findings.length ? 1 : 0);
+  process.exit(blind ? 2 : findings.length ? 1 : 0);
 }
 
 // A seer with no eyes must say so loudly and exactly once a day, not fail
@@ -224,7 +231,7 @@ if (!chromium) {
     "operator",
     "architecture",
   );
-  finish([]);
+  finish([], { blind: true });
 }
 
 (async () => {
@@ -244,7 +251,7 @@ if (!chromium) {
       "operator",
       "architecture",
     );
-    finish([]);
+    finish([], { blind: true });
   }
 
   // 1920x1080 because that is the wall monitor. A board checked at a size
@@ -372,7 +379,7 @@ if (!chromium) {
       const m = (el.textContent || "").match(/\d+/);
       return m ? Number(m[0]) : null;
     };
-    const printed = { contracted: num(".opencount"), triage: num(".triagecount") };
+    const printed = { contracted: num(".opencount"), triage: num(".triagecount"), leaked: num(".leakcount") };
     const banner = [...document.querySelectorAll("*")].find((e) => /NOT RECEIVING FROM THE FACTORY/i.test(e.textContent || "") && e.children.length === 0);
     return {
       rowTotal: rows.length,
@@ -586,13 +593,19 @@ if (!chromium) {
         "The centre readout carries the factory's own idea of its backlog. Without it, the only cross-source check left is the row count, and a board can draw the right number of wrong rows.",
       );
     } else {
-      const onBeltRows = await page.evaluate(() => document.querySelectorAll(".beltrow").length);
+      // Only rows that ARE a belt record. Since 2026-09-14 live sessions are drawn
+      // in the same list with the same class and no record id, and counting them
+      // made every open chat read as a contract the board had failed to print.
+      const onBeltRows = await page.evaluate(() => document.querySelectorAll(".beltrow[data-rid]").length);
       const contractRows = seen.byKind.contract || 0;
-      if (printed !== contractRows + onBeltRows) {
+      // The board prints an open contract that no work area carries on a line of
+      // its own, "leaked". It is still an open contract and still has a row.
+      const leaked = seen.printed.leaked || 0;
+      if (printed + leaked !== contractRows + onBeltRows) {
         const bad = await shot("open-count-FAILED");
         say(
           "open-count-is-not-the-contract-count",
-          `The board says ${printed} contracted and draws ${contractRows} contract row${contractRows === 1 ? "" : "s"} incoming plus ${onBeltRows} on the belt.`,
+          `The board says ${printed} contracted and ${leaked} leaked, and draws ${contractRows} contract row${contractRows === 1 ? "" : "s"} incoming plus ${onBeltRows} on the belt.`,
           `Read off the rendered page: the printed figure against the rows carrying data-kind="contract". Only contracts count as open work, so these are the same number by definition - if they differ, something that is not a contract is being counted as one, which is how a notification inflated the backlog in the first place. Snapshot: ${path.relative(ROOT, bad)}`,
         );
       }
@@ -706,6 +719,10 @@ if (!chromium) {
       return true;
     };
     const hasPane = await openNotes();
+    // A note in a pane squeezed to nothing cannot be tapped by anybody. Trying
+    // waited thirty seconds and killed the whole look, so everything after this
+    // point went unchecked. The tab check below reports the pane itself.
+    const paneHeight = hasPane ? await page.evaluate(() => (document.querySelector('.panelbody[data-panel="notes"]') || document.body).getBoundingClientRect().height) : 0;
     const target = hasPane
       ? await page.evaluate(() => {
           const row = document.querySelector('.noterow[data-read="0"]');
@@ -718,6 +735,8 @@ if (!chromium) {
         "The board has no NOTES pane, so a notification has nowhere to go that is not a work column.",
         "Only contracts ride the belt; a note needs a reading area or it has to be drawn as work to be drawn at all.",
       );
+    } else if (paneHeight < PANE_MIN) {
+      vacuous.push(`read-state-survives-reload: the notes pane is ${Math.round(paneHeight)}px tall, so no note can be tapped`);
     } else if (!target) {
       vacuous.push("read-state-survives-reload: no unread note exists on this board, so nothing was actually tested");
     } else {
@@ -867,7 +886,7 @@ if (!chromium) {
   // Measured by rendered height, so a pane that is "hidden" but still occupying
   // the screen fails, which is precisely what happened.
   {
-    const tabResults = await page.evaluate(async () => {
+    const tabResults = await page.evaluate(async (min) => {
       const tabs = [...document.querySelectorAll(".paneltab[data-panel]")];
       const bodies = [...document.querySelectorAll(".panelbody[data-panel]")];
       if (!tabs.length || !bodies.length) return null;
@@ -876,11 +895,11 @@ if (!chromium) {
         t.click();
         await new Promise((r) => setTimeout(r, 60));
         const want = t.getAttribute("data-panel");
-        const visible = bodies.filter((b) => b.getBoundingClientRect().height > 0).map((b) => b.getAttribute("data-panel"));
+        const visible = bodies.filter((b) => b.getBoundingClientRect().height >= min).map((b) => b.getAttribute("data-panel"));
         out.push({ want, visible });
       }
       return out;
-    });
+    }, PANE_MIN);
     if (tabResults) {
       for (const r of tabResults) {
         if (r.visible.length !== 1 || r.visible[0] !== r.want) {
@@ -1061,7 +1080,9 @@ if (!chromium) {
     // element gained a class reads back what the handler just wrote.
     const dead = [];
     if (info.hasWrap) {
-      for (const key of info.elements) {
+      // Once per panel: two elements may open the same one, and clicking it twice
+      // closes it again, which read as "opens nothing".
+      for (const key of new Set(info.elements)) {
         const opened = await page.evaluate((k) => {
           const el = document.querySelector('[data-explain="' + k + '"]');
           if (!el) return { h: 0, missing: true };
@@ -1107,7 +1128,9 @@ if (!chromium) {
       if (head.includes(" ")) continue;
       cited.set(head, (cited.get(head) || 0) + 1);
     }
-    const ghosts = [...cited.keys()].filter((p) => !fs.existsSync(path.isAbsolute(p) ? p : path.join(ROOT, p)));
+    // The board names its own machines by their path in the factory, not in the
+    // repo it is drawing, so both roots are looked in.
+    const ghosts = [...cited.keys()].filter((p) => ![ROOT, path.resolve(__dirname, "..")].some((base) => fs.existsSync(path.resolve(base, p))));
     if (ghosts.length) {
       say(
         "explain-cites-a-file-that-is-not-there",
@@ -1337,5 +1360,5 @@ if (!chromium) {
     "operator",
     "architecture",
   );
-  finish([]);
+  finish([], { blind: true });
 });

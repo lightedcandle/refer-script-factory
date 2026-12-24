@@ -296,7 +296,7 @@ const BLUEPRINT_CACHE = new Map();
 const BLUEPRINT_TTL_MS = 2 * 60 * 1000;
 
 const BELT_W = 670;
-const BELT_ASPECT = 1200 / 640; // the conveyor's own viewBox
+const BELT_ASPECT = 1200 / 580; // the conveyor's own viewBox
 const BELT_ONLY_BG = "oklch(0.185 0.012 70)";
 const ALL_GAP = 10; // between belts on the all-repos page
 const ALL_LABEL = 34; // the name-and-beat strip above each belt
