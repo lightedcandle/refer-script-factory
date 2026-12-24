@@ -6076,7 +6076,7 @@ ${Object.entries(EXPLAIN)
 
   // THE READ RECEIPT, which is what makes a classroom possible.
   //
-  // Opening a row, or pressing MARK ALL READ, tells the board he has seen it. A
+  // Opening a row, or pressing MARK READ, tells the board he has seen it. A
   // classroom may not repeat itself - if he looks and learns nothing new the
   // visit was wasted - and that only means anything if the board can tell what
   // he has already read.
@@ -6300,7 +6300,7 @@ ${Object.entries(EXPLAIN)
       markRead(ids);
       btn.textContent = 'ALL READ';
       // Said plainly rather than left to be inferred from a missing badge.
-      setTimeout(function () { btn.textContent = 'MARK ALL READ'; }, 4000);
+      setTimeout(function () { btn.textContent = 'MARK READ'; }, 4000);
     });
   })();
 
