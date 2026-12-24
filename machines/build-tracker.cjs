@@ -2238,7 +2238,7 @@ function beltStatsHtml() {
     D.triageCount ? row(D.triageCount, "awaiting triage", amber, "triagecount") : "",
     D.heldCount ? row(D.heldCount, "held for you", red) : "",
     abandoned.length ? row(abandoned.length, "abandoned", amber, "", "dispatched to an agent whose session is no longer alive") : "",
-    D.unplaced ? row(D.unplaced, "leaked", red, "", "on no carrier and not held - a leak") : "",
+    D.unplaced ? row(D.unplaced, "leaked", red, "leakcount", "on no carrier and not held - a leak") : "",
     row(D.closedCount, "resolved &#10003;", green),
   ].join("");
 }
@@ -4131,8 +4131,10 @@ const STATUS_WORD = {
 // display fought on this board, the filter silently did nothing for a day. The
 // rule is now simply: whatever a click has to change, no element carries
 // inline. Everything a click never touches stays inline as before.
+// The door icon needs a column of its own. Without one it pushed every cell along
+// by one, and the last - who the row is for - wrapped under the icon in 16px.
 const rowHtml = (e, i, side) => `
-        <div class="feedrow ${side === "in" ? "inrow" : "outrow"}" data-rid="${esc(e.rid)}" data-handle="${esc(e.handle)}" data-kind="${esc(e.kind)}"${side === "in" ? ` data-status="${e.status}"` : ""} style="display:grid; grid-template-columns:${side === "in" ? "16px 16px 56px 66px minmax(0,1fr) 116px" : "56px 66px minmax(0,1fr) 104px"}; align-items:${side === "in" ? "center" : "baseline"}; gap:10px; padding:9px 0 9px ${e.forYou && side === "in" ? "10px" : "0"}; border-top:1px solid oklch(0.22 0.012 70); ${e.forYou && side === "in" ? "border-left:3px solid oklch(0.66 0.15 25); " : ""}animation:feedIn 0.5s ease-out ${(i * 0.05).toFixed(2)}s backwards">
+        <div class="feedrow ${side === "in" ? "inrow" : "outrow"}" data-rid="${esc(e.rid)}" data-handle="${esc(e.handle)}" data-kind="${esc(e.kind)}"${side === "in" ? ` data-status="${e.status}"` : ""} style="display:grid; grid-template-columns:${e.via && e.via !== "unknown" ? "16px " : ""}${side === "in" ? "16px 16px 56px 66px minmax(0,1fr) 116px" : "56px 66px minmax(0,1fr) 104px"}; align-items:${side === "in" ? "center" : "baseline"}; gap:10px; padding:9px 0 9px ${e.forYou && side === "in" ? "10px" : "0"}; border-top:1px solid oklch(0.22 0.012 70); ${e.forYou && side === "in" ? "border-left:3px solid oklch(0.66 0.15 25); " : ""}animation:feedIn 0.5s ease-out ${(i * 0.05).toFixed(2)}s backwards">
           <!-- WHAT IT IS, then WHAT IS HAPPENING TO IT. Two icons on the way in,
                because a record has a kind and a state and collapsing them would
                lose the one that is currently working. Kind first: whether he owes
@@ -4777,7 +4779,7 @@ function boardSvg() {
   };
   const sessionCards = `<g data-sessions="1">${D.sessionBelt.sessions.map((s, k) => sessionCard(s, k, D.sessionBelt.sessions.length)).join("")}</g>`;
 
-  return `<svg id="conveyor" viewBox="0 0 1200 640" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block" fill="none">
+  return `<svg id="conveyor" viewBox="0 30 1200 580" width="100%" height="100%" preserveAspectRatio="xMidYMid meet" style="display:block" fill="none">
         <path id="board" d="${loop}" style="stroke:oklch(0.255 0.012 70); stroke-width:${band}"></path>
         <path d="${loop}" style="stroke:oklch(0.315 0.012 70); stroke-width:${band}; stroke-dasharray:2 36; animation:trackRun 1.4s linear infinite"></path>
         <path d="M${o.x1} ${o.y1}H${o.x2}V${o.y2}H${o.x1}Z" style="stroke:oklch(0.40 0.012 70); stroke-width:1.5"></path>
@@ -4869,7 +4871,7 @@ const html = `<!DOCTYPE html>
   .feedrow:hover { background: oklch(0.185 0.012 70); }
   .rowtext {
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
-    overflow: hidden;
+    overflow: hidden; overflow-wrap: anywhere;
   }
   .feedrow.open .rowtext { display: none; }
   .rowdetail { display: none; grid-column: 1 / -1; padding: 2px 0 6px; }
@@ -4943,9 +4945,9 @@ const html = `<!DOCTYPE html>
      finds the bug by clicking. */
   .paneltab {
     font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12px;
-    letter-spacing: 0.14em; color: oklch(0.62 0.01 80);
+    letter-spacing: 0.04em; color: oklch(0.62 0.01 80); white-space: nowrap;
     background: transparent; border: 1px solid transparent; border-radius: 4px;
-    padding: 4px 10px; cursor: pointer;
+    padding: 4px 7px; cursor: pointer;
   }
   .paneltab:hover { color: oklch(0.86 0.01 85); }
   .paneltab.on {
@@ -5171,8 +5173,12 @@ const html = `<!DOCTYPE html>
 <div id="viewport" style="position:fixed; inset:0; overflow:hidden; background:oklch(0.15 0.012 70)">
 <div id="stage" style="position:absolute; left:50%; top:50%; width:1920px; height:1080px; transform-origin:center center; transform:translate(-50%,-50%); background:oklch(0.15 0.012 70); box-sizing:border-box; padding:30px 34px; display:flex; flex-direction:column; gap:20px; font-family:'Space Grotesk',system-ui,sans-serif; color:oklch(0.95 0.008 85)">
 
-  <div style="display:flex; flex-wrap:wrap; align-items:center; gap:26px">
-    <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
+  <!-- The brand column stands BESIDE the rest, which wraps in a box of its own.
+       In one wrapping row the second line started below the 150px brand column,
+       so the header stood 238px tall and the panes under the conveyor were left
+       with no height at all (I159, 2026-12-24). -->
+  <div style="display:flex; align-items:center; gap:26px">
+    <svg viewBox="0 0 48 48" width="44" height="44" fill="none" style="flex:none">
       <rect x="14" y="12" width="20" height="24" rx="2" style="stroke:oklch(0.95 0.008 85); stroke-width:2"></rect>
       <path d="M19 19V29" style="stroke:oklch(0.95 0.008 85); stroke-width:2; opacity:0.45; animation:coreBeat 3.2s ease-in-out infinite"></path>
       <path d="M24 19V29" style="stroke:oklch(0.95 0.008 85); stroke-width:2; opacity:0.45; animation:coreBeat 3.2s ease-in-out 0.7s infinite"></path>
@@ -5180,7 +5186,7 @@ const html = `<!DOCTYPE html>
       <path d="M5 18H14M5 24H14M5 30H14" style="stroke:oklch(0.74 0.13 55); stroke-width:2"></path>
       <path d="M34 18H43M34 24H43M34 30H43" style="stroke:oklch(0.74 0.13 195); stroke-width:2"></path>
     </svg>
-    <div style="display:flex; flex-direction:column; gap:3px">
+    <div style="flex:none; display:flex; flex-direction:column; gap:3px">
       <span style="font-family:${mono}; font-size:13px; letter-spacing:0.16em; color:oklch(0.58 0.01 80); line-height:1">LIVING FACTORY</span>
       <span style="font-size:34px; font-weight:600; letter-spacing:-0.02em; line-height:1.05">${esc(REPO)}</span>
       <!-- THE OBSERVABLE. Operator, 2026-09-14: "wire a dropdown under the
@@ -5246,6 +5252,7 @@ const html = `<!DOCTYPE html>
       <span class="xopen" data-explain="head:host" title="click for what WIRED actually tests for, and where this machine uptime is read from" style="font-family:${mono}; font-size:14px; letter-spacing:0.12em; color:oklch(0.62 0.01 80)">${D.wiredRepos} OF ${esc(D.repos)} REPOS WIRED &middot; <span style="color:${D.hostWarn ? "oklch(0.82 0.11 25)" : "oklch(0.62 0.01 80)"}">${D.host ? "HOST UP " + live("uph", D.hostBoot, D.hostUpH) + (D.hostWarn ? " · RESTART QUEUED" : "") : esc(D.hostLine)}</span></span>
     </div>
 
+    <div style="flex:1 1 0; min-width:0; display:flex; flex-wrap:wrap; align-items:center; gap:16px 26px">
     <div class="xopen" data-explain="head:liveness" title="${esc(D.liveness.note)} &#183; click for which station this verdict is about, and the interval it was measured against" style="display:flex; align-items:center; gap:12px; padding:10px 18px; border:1px solid oklch(0.32 0.05 ${D.liveness.hue}); border-radius:4px">
       <span style="width:12px; height:12px; border-radius:50%; background:oklch(0.66 0.14 ${D.liveness.hue})${D.liveness.running ? "; animation:alive 3s ease-in-out infinite" : ""}"></span>
       <span style="font-family:${mono}; font-size:17px; letter-spacing:0.14em; color:oklch(0.80 0.10 ${D.liveness.hue})">${D.liveness.label}</span>
@@ -5286,6 +5293,7 @@ ${chipBlock("spirit", "SIGNAL &middot; CLOUDFLARE", 310, D.spirit)}
         <span>CYCLE ${D.cycle}</span>
         <span>${live("up", D.upSince, D.uptime)}</span>
       </div>
+    </div>
     </div>
   </div>
 
@@ -5541,7 +5549,7 @@ ${["gear", "calendar", "clock", "triage", "stale", "blocked", "eye", "hourglass"
            by default is what he did not know before. -->
       <div style="flex:1 1 auto; min-height:0; display:flex; flex-direction:column; gap:8px; border-top:1px solid oklch(0.24 0.012 70); padding-top:8px">
 
-        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap">
+        <div style="display:flex; align-items:center; gap:4px; flex-wrap:wrap">
           <!-- PROCESSING first, because it is the only tab describing something
                happening right now. Operator: "add to the left of Learned
                Processing as a tab which lists all the deposits that are actually
@@ -5556,8 +5564,8 @@ ${["gear", "calendar", "clock", "triage", "stale", "blocked", "eye", "hourglass"
                a note that is ever urgent, and because this pane is one click away
                rather than in front of him - a note with nobody looking at it is
                the one failure mode a reading area has. -->
-          <button class="paneltab" data-panel="notes">NOTES${D.unreadNotes ? ` <span class="tabdot" style="background:oklch(0.66 0.14 150); color:oklch(0.16 0.01 70)">${D.unreadNotes} UNREAD</span>` : D.notes.length ? ` <span class="tabdot" style="background:oklch(0.34 0.012 70)">${D.notes.length}</span>` : ""}</button>
-          <button class="paneltab" data-panel="learned">LEARNED${D.newCount ? ` <span class="tabdot">${D.newCount} NEW</span>` : ""}</button>
+          <button class="paneltab" data-panel="notes">NOTES${D.unreadNotes ? ` <span class="tabdot" style="background:oklch(0.66 0.14 150); color:oklch(0.16 0.01 70)">${D.unreadNotes}</span>` : D.notes.length ? ` <span class="tabdot" style="background:oklch(0.34 0.012 70)">${D.notes.length}</span>` : ""}</button>
+          <button class="paneltab" data-panel="learned">LEARNED${D.newCount ? ` <span class="tabdot">${D.newCount}</span>` : ""}</button>
           <!-- PLANS. Operator, 2026-09-21: "I don't think the board has a plan
                thing. It just has intake. Maybe we can use PL for" - the mark is
                PL, and it is a two-letter code rather than a fifth kind glyph on
@@ -5567,7 +5575,7 @@ ${["gear", "calendar", "clock", "triage", "stale", "blocked", "eye", "hourglass"
           <button class="paneltab" data-panel="plans">PLANS${D.plans.live ? ` <span class="tabdot" style="background:oklch(0.52 0.12 300)">${D.plans.live}</span>` : ""}</button>
           <button class="paneltab" data-panel="horizon">HORIZON</button>
           <button class="paneltab" data-panel="year">${year}</button>
-          <button id="markread" class="paneltab" style="margin-left:auto" title="Mark everything on this board as read, so next time only what is new stands out">MARK ALL READ</button>
+          <button id="markread" class="paneltab" style="margin-left:auto" title="Mark everything on this board as read, so next time only what is new stands out">MARK READ</button>
         </div>
 
         <!-- PROCESSING ---------------------------------------------------- -->
@@ -6158,7 +6166,7 @@ ${Object.entries(EXPLAIN)
     var tab = document.querySelector('.paneltab[data-panel="notes"]');
     if (!tab) return;
     var dot = tab.querySelector('.tabdot');
-    if (unread) { if (dot) dot.textContent = unread + ' UNREAD'; }
+    if (unread) { if (dot) dot.textContent = unread; }
     else if (dot) dot.remove();
   }
 
