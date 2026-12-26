@@ -207,7 +207,25 @@ const { usageFloor, askClaude } = require("./usage-floor.cjs");
 const floor = usageFloor({ root: ROOT, now, ask: DO_DISPATCH && !budget.starved ? () => askClaude(CLAUDE_EXE) : null });
 // One rule for both ways out of this door, the chain and a full session.
 const mayDispatch = (armed, account, week) => armed && !account.starved && !week.held;
-const DISPATCH_ALLOWED = mayDispatch(DO_DISPATCH, budget, floor);
+// NOR WHILE A CHURCH MAY NEED THIS COMPUTER (I184, 2026-12-25). A session builds
+// and tests on the machine that carries slides to church screens. The repo it
+// works for says when that is (tools/factory/quiet-time.cjs: all Sunday, while a
+// church is live, and when nobody can tell); a repo without the file has no such
+// hours. No clear answer from the file is a hold: it fails towards quiet.
+function quietHours(ask) {
+  const file = path.join(ROOT, "tools", "factory", "quiet-time.cjs");
+  if (!ask || !fs.existsSync(file)) return { held: false };
+  const r = spawnSync(process.execPath, [file, "status", "--json"], { cwd: ROOT, encoding: "utf8", timeout: 90000, windowsHide: true });
+  try {
+    const v = JSON.parse(String(r.stdout).trim().split("\n").pop());
+    if (v.quiet === false) return { held: false };
+    return { held: true, why: `quiet time: ${v.why}` };
+  } catch {
+    return { held: true, why: "quiet time: quiet-time.cjs gave no answer" };
+  }
+}
+const quiet = quietHours(DO_DISPATCH && !budget.starved && !floor.held);
+const DISPATCH_ALLOWED = mayDispatch(DO_DISPATCH, budget, floor) && !quiet.held;
 
 if (!fs.existsSync(BELT)) {
   console.error(`intake-worker: no belt in ${ROOT}`);
@@ -1440,7 +1458,8 @@ const report = {
   // out of it - which is the exact failure the refused-list record below was
   // written to end, one cause further along. So the hold is its own field, with
   // the account's own words for why and the instant it lifts.
-  held: budget.starved || floor.held,
+  held: budget.starved || floor.held || quiet.held,
+  quiet,
   // The week's usage, and whether the part kept for emergencies is reached.
   floor,
   budget: {
@@ -1508,6 +1527,7 @@ if (JSON_OUT) {
   // being repaired for.
   if (budget.starved) console.log(`  HELD - ${budget.why}`);
   else if (floor.held) console.log(`  HELD - ${floor.why}`);
+  else if (quiet.held) console.log(`  HELD - ${quiet.why}`);
   if (DISPATCH_ALLOWED) {
     // RUNNING is the word now, and it is only printed for a process that was
     // still there when it was looked at. The old line said DISPATCHED the
@@ -1536,6 +1556,7 @@ if (JSON_OUT) {
     // that changes nothing.
     else if (budget.starved) console.log(`\n  Held, not idle. Brief written to .claude/agent-context/intake-brief.txt; these ${picks.length} go out on the first run after the account is serving again${budget.holdsUntil ? `, which its own message puts at ${new Date(budget.holdsUntil).toISOString()}` : ""}. Nothing has been lost and nothing has been reordered.`);
     else if (floor.held) console.log(`\n  Held, not idle. These ${picks.length} go out on the first run after the week resets.`);
+    else if (quiet.held) console.log(`\n  Held, not idle. These ${picks.length} go out on the first run after quiet time.`);
     else console.log(`\n  Not armed. Brief written to .claude/agent-context/intake-brief.txt; run with --dispatch to start them.`);
   }
 }
