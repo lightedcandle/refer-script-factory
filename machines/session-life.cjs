@@ -198,6 +198,8 @@ function newestWrite(dir, freshAfter) {
  * @param {string} root     the repo (or worktree) the caller is working in
  * @param {number} aliveMs  how recently it must have written to count as alive
  */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 function sessionLife(id, root, aliveMs) {
   if (!id) return null;
   // A LEASE (I6S7, 2026-12-10). A cloud project thread has no transcript on
@@ -222,8 +224,22 @@ function sessionLife(id, root, aliveMs) {
     for (const d of fs.readdirSync(PROJECTS)) {
       const own = d === `${baseToken}--claude-worktrees-${id}`;
       const base = d === baseToken;
-      if (!own && !base) continue;
       const dir = path.join(PROJECTS, d);
+      // A SESSION STARTED IN ITS OWN COPY ELSEWHERE (I43, 2026-12-28). A boxed
+      // belt session works in ~/dev/tc-wt/belt-<job>, so its transcript is in a
+      // folder named after that path, which neither name above matches: it
+      // looked dead while it worked, and the same job went to a second session
+      // six minutes later (12-26, pull requests 3390 and 3393). A session id is
+      // the transcript's own file name, so look for exactly that file anywhere.
+      if (!own && !base) {
+        if (!UUID.test(String(id))) continue;
+        try {
+          seen.push({ where: `transcript (${d})`, at: fs.statSync(path.join(dir, `${id}.jsonl`)).mtimeMs });
+        } catch (err) {
+          if (!expectedFsError(err)) throw err;
+        }
+        continue;
+      }
       let files;
       try {
         files = fs.readdirSync(dir);
